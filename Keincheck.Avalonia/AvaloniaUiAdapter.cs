@@ -137,6 +137,24 @@ public sealed class AvaloniaUiAdapter : IUiAdapter
         element is Control c && !string.IsNullOrEmpty(c.Name) ? c.Name : null;
 
     /// <inheritdoc />
+    public string? GetAccessibleName(object element)
+    {
+        if (element is not Control control)
+            return null;
+
+        // The peer's GetName() is AutomationProperties.Name, then the labelling control's
+        // name, then the peer's own derivation (a ContentControl's string Content, a
+        // TextBlock's Text). It never falls back to x:Name (that is the AutomationId), and
+        // neither does this: #Name addresses x:Name. A control without a peer still has its
+        // explicit AutomationProperties.Name.
+        var peer = SafePeer<AutomationPeer?>(() => ControlAutomationPeer.CreatePeerForElement(control), null);
+        var name = peer is null
+            ? global::Avalonia.Automation.AutomationProperties.GetName(control)
+            : SafePeer(() => peer.GetName(), string.Empty);
+        return string.IsNullOrEmpty(name) ? null : name;
+    }
+
+    /// <inheritdoc />
     public IEnumerable<string> GetClasses(object element)
     {
         // StyledElement.Classes enumerates BOTH author style classes and framework

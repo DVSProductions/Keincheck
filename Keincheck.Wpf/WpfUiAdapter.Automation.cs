@@ -173,6 +173,35 @@ public sealed partial class WpfUiAdapter
             states.Count == 0 ? Array.Empty<string>() : states.ToArray());
     }
 
+    /// <inheritdoc />
+    /// <remarks>
+    /// The peer's <see cref="AutomationPeer.GetName"/>: <see cref="AutomationProperties.GetName"/>,
+    /// then the labelling element's name, then the peer's own derivation (a control's plain
+    /// text, e.g. a string <c>Content</c>). Never the element's <c>x:Name</c> (WPF uses that
+    /// for the AutomationId, and <c>#Name</c> addresses it). An element that creates no peer
+    /// still has its explicit <see cref="AutomationProperties.GetName"/>. UI-thread only.
+    /// </remarks>
+    public string? GetAccessibleName(object element)
+    {
+        if (element is not UIElement uiElement)
+            return null;
+
+        AutomationPeer? peer;
+        try { peer = UIElementAutomationPeer.CreatePeerForElement(uiElement); }
+        catch { peer = null; }
+
+        string? name;
+        if (peer is null)
+            name = AutomationProperties.GetName(uiElement);
+        else
+        {
+            try { name = peer.GetName(); }
+            catch { name = null; }
+        }
+
+        return NullIfEmpty(name);
+    }
+
     private static string? NullIfEmpty(string? s) => string.IsNullOrEmpty(s) ? null : s;
 
     private static UiAutomationResult DoAuto(AutomationPeer peer, string? value)

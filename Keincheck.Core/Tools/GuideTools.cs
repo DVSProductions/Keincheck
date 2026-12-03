@@ -86,14 +86,29 @@ nothing (it never throws).
   `.class` matches nothing there.
 - `Type[Name=x]` — a type plus a `Name` attribute equal to `x`.
 - `#Name` — any control whose `Name` equals `Name`.
+- `[AutomationName=x]` — a control whose **accessible name** equals `x`: what a screen
+  reader announces (`AutomationProperties.Name`, or the automation peer's own derivation,
+  such as a button's string content). Never falls back to `x:Name` (that is `#Name`), so a
+  control without an accessible name never matches. The way to address an icon button
+  that has no `x:Name`: `Button[AutomationName='Camera Settings']`.
+- `:has-text(text)` — a control whose flattened **visible text** contains `text`: exactly
+  what `get_text` (with `visibleOnly: true`) returns for it, the subtree's texts joined
+  with single spaces. Follows a type, classes and attributes
+  (`Border.OverlayCard:has-text(Optris.Sdk)`, `Button[AutomationName=X]:has-text(Y)`) or
+  stands alone (`:has-text(Report a Problem)`); chain several to require all. It comes last
+  in a simple selector. The argument is quoted (`'...'` or `"..."`) or bare (trimmed; may
+  hold spaces and balanced parentheses: `:has-text(Iron(III) oxide)`). It walks the
+  subtree, so every ancestor of the text matches too: **combine it with a type or class**.
 - `A B` — descendant combinator: `B` anywhere under `A`.
 - `A > B` — child combinator: `B` that is a *direct* child of `A`.
 
 Attribute predicates also accept `[Name=x]` standalone and quoting:
-`[Name='my value']` or `[Name="my value"]`.
+`[Name='my value']` or `[Name="my value"]`. Attribute and `:has-text` matching is
+ordinal / case-sensitive.
 
 Examples: `Button[Name=Save]`, `#submit`, `.toolGroup`, `Button.primary`,
-`StackPanel > TextBox`, `Window TextBox`.
+`StackPanel > TextBox`, `Window TextBox`, `Button[AutomationName='Camera Settings']`,
+`Border.OverlayCard:has-text(Optris.Sdk) TextBlock`.
 
 Many tools take **either** `handle` **or** `selector`; when both are accepted the handle
 wins. For tools that need exactly one control (e.g. `get_properties`, `set_property`), a

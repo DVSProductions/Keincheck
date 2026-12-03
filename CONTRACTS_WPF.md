@@ -144,8 +144,9 @@ Consumers that want controls only filter with `IsControl`:
 ### Two hard-won invariants the adapter must preserve (do NOT regress)
 1. **Visited-guard:** every merged logical+visual walk carries a shared
    `HashSet<object>(ReferenceEqualityComparer.Instance)` visited set
-   (`SelectorChain.Descendants`, `InspectionTools.CollectText`). Overlay/popup/adorner
-   cross-links make the merged graph cyclic; without the guard the walk StackOverflows.
+   (`SelectorChain.Descendants`, `VisibleText.Collect`, the walk behind `get_text` and
+   `:has-text`). Overlay/popup/adorner cross-links make the merged graph cyclic; without the
+   guard the walk StackOverflows.
 2. **No `[McpServerTool]` `JsonElement` parameter with a default** — optional JSON params
    are `JsonElement? x = null` (a `JsonElement = default` crashes MapMcp() schema-gen).
 

@@ -276,8 +276,8 @@ Selector grammar is unchanged from v1 (`Type`, `Type[Name=x]`, `#Name`, `[Prop=v
 
 ### Two hard-won fixes preserved (do NOT regress)
 1. The merged logical+visual walks carry a shared `HashSet<Visual>` visited-guard
-   (`SelectorChain.Descendants` and `InspectionTools.CollectText`) — overlay/popup/
-   adorner cross-links would otherwise StackOverflow the host.
+   (`SelectorChain.Descendants` and `VisibleText.Collect`, the walk behind `get_text` and
+   `:has-text`) — overlay/popup/adorner cross-links would otherwise StackOverflow the host.
 2. No `[McpServerTool]` parameter is a `JsonElement` **with a default value**; optional
    JSON params are `JsonElement? x = null` (a `JsonElement = default` crashes MapMcp() schema-gen).
 

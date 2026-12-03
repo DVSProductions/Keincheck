@@ -109,7 +109,10 @@ public static class InspectionTools
         ControlRegistry registry,
         IUiAdapter ui,
         IUiDispatcher dispatcher,
-        [Description("CSS-ish selector, e.g. \"Button[Name=ok]\", \"#submit\", \"StackPanel > TextBox\".")] string selector,
+        [Description("CSS-ish selector, e.g. \"Button[Name=ok]\", \"#submit\", \"StackPanel > TextBox\", " +
+                     "\"Button[AutomationName='Camera Settings']\" (accessible name, never x:Name), " +
+                     "\"Border.card:has-text(Optris.Sdk)\" (the control's visible text, as get_text returns it, contains the text; " +
+                     "walks the subtree, so combine it with a type or class). See keincheck_guide for the full grammar.")] string selector,
         [Description("Optional handle of a control whose top-level scopes the search. Omit to search all top-levels.")] string? scopeHandle = null,
         [Description("Number of matches to skip (pagination). Default 0.")] int skip = 0,
         [Description("Number of matches to return. Default 200, hard max 2000.")] int take = DefaultTake)
@@ -302,10 +305,11 @@ public static class InspectionTools
             var control = resolved.Control!;
             var id = registry.Assign(control);
 
-            var parts = new List<string>();
-            CollectText(ui, control, visibleOnly, parts, new HashSet<object>(ReferenceEqualityComparer.Instance));
+            // The shared walk: the :has-text(...) selector pseudo-class matches on exactly
+            // this text (with visibleOnly), so the two can never disagree.
+            var parts = VisibleText.CollectFragments(ui, control, visibleOnly);
 
-            var text = string.Join(" ", parts);
+            var text = VisibleText.Join(parts);
             return new { ok = true, handle = id, fragments = parts.Count, text };
         });
 
@@ -556,38 +560,6 @@ public static class InspectionTools
             summary[name] = value;
         }
         return summary;
-    }
-
-    // ----------------------------------------------------------------- text helpers
-
-    private static void CollectText(IUiAdapter ui, object control, bool visibleOnly, List<string> sink, HashSet<object> visited)
-    {
-        // Global visited guard: the merged logical+visual graph can contain cycles
-        // (popup/overlay/adorner cross-links between the two trees), so without this a
-        // real app's UI sends this recursion into a StackOverflow that hard-kills the
-        // process. It also de-duplicates diamond paths so text is collected once.
-        if (!visited.Add(control))
-            return;
-
-        if (visibleOnly && !ui.IsEffectivelyVisible(control))
-            return;
-
-        // Text-carrying controls expose either a CLR "Text" property (TextBlock,
-        // TextBox, …) or a string "Content" (ContentControl). The serializer renders
-        // both as a plain string, so a non-empty string read of either is real text.
-        if (ui.TryReadProperty(control, "Text", out var tv) && tv is string t && t.Length > 0)
-            sink.Add(t);
-        else if (ui.TryReadProperty(control, "Content", out var cv) && cv is string cs && cs.Length > 0)
-            sink.Add(cs);
-
-        // Merge logical + visual children (template parts carry text too) so e.g. a
-        // Button's templated TextBlock is reached; the shared visited set dedups them.
-        // Control-only (matches v1), so non-control intermediates and their subtrees are
-        // not traversed for text.
-        foreach (var c in ui.GetLogicalChildren(control).Where(ui.IsControl))
-            CollectText(ui, c, visibleOnly, sink, visited);
-        foreach (var c in ui.GetVisualChildren(control).Where(ui.IsControl))
-            CollectText(ui, c, visibleOnly, sink, visited);
     }
 
     // --------------------------------------------------------------- small helpers
