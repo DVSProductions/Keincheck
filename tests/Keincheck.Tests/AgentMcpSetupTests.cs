@@ -155,6 +155,73 @@ public sealed class AgentMcpSetupTests
         Assert.False(entry.ContainsKey("type"));                               // still no type
     }
 
+    [Theory]
+    [InlineData("/tmp/.mount_KeinchFNHgdC/usr/bin/keincheck-connect", true)]
+    [InlineData("/var/tmp/custom/.mount_KeinchAbc123/usr/bin/keincheck-connect", true)] // $TMPDIR moved
+    [InlineData("/home/user/.local/share/Keincheck/bin/keincheck-connect", false)]
+    [InlineData("/opt/keincheck/keincheck-connect", false)]
+    [InlineData(Exe, false)]
+    public void Recognises_A_Shim_Inside_An_AppImage_Mount(string command, bool expected)
+    {
+        Assert.Equal(expected, AgentMcpSetup.IsInsideAppImageMount(command));
+    }
+
+    [Fact]
+    public void Repair_Repoints_An_Entry_Left_Inside_A_Dead_AppImage_Mount()
+    {
+        // What the Linux hub up to 0.13.0 wrote: a path inside its own FUSE mount, gone as soon
+        // as that hub exited.
+        var path = Path.Combine(Directory.CreateTempSubdirectory("kc-repair-").FullName, "config.json");
+        try
+        {
+            File.WriteAllText(path, """
+            {
+              "numCompletions": 7,
+              "mcpServers": {
+                "keincheck-hub": { "type": "stdio", "command": "/tmp/.mount_KeinchOld123/usr/bin/keincheck-connect", "args": [] },
+                "other-server": { "type": "stdio", "command": "/usr/bin/other", "args": ["--x"] }
+              }
+            }
+            """);
+            const string stable = "/home/user/.local/share/Keincheck/bin/keincheck-connect";
+
+            var result = AgentMcpSetup.RepairAppImageMountEntryAt(path, AgentTarget.ClaudeCode, stable);
+
+            Assert.NotNull(result);
+            Assert.Equal(ConfigOutcome.Updated, result.Value.Outcome);
+            var json = File.ReadAllText(path);
+            Assert.Equal(stable, ServerEntry(json, Name)["command"]!.GetValue<string>());
+            Assert.Equal("/usr/bin/other", ServerEntry(json, "other-server")["command"]!.GetValue<string>());
+            Assert.Equal(7, JsonNode.Parse(json)!["numCompletions"]!.GetValue<int>());
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(path)!, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Repair_Leaves_An_Entry_The_User_Pointed_Elsewhere_Alone()
+    {
+        var path = Path.Combine(Directory.CreateTempSubdirectory("kc-repair-").FullName, "mcp.json");
+        try
+        {
+            const string original = """{ "mcpServers": { "keincheck-hub": { "command": "/opt/custom/keincheck-connect", "args": [] } } }""";
+            File.WriteAllText(path, original);
+
+            Assert.Null(AgentMcpSetup.RepairAppImageMountEntryAt(path, AgentTarget.KimiCode, "/somewhere/else"));
+            Assert.Equal(original, File.ReadAllText(path));
+
+            // And a client that was never set up is not set up behind the user's back.
+            Assert.Null(AgentMcpSetup.RepairAppImageMountEntryAt(
+                Path.Combine(Path.GetDirectoryName(path)!, "absent.json"), AgentTarget.ClaudeDesktop, "/somewhere/else"));
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(path)!, recursive: true);
+        }
+    }
+
     private static JsonObject ServerEntry(string json, string name) =>
         (JsonObject)((JsonObject)((JsonObject)JsonNode.Parse(json)!)["mcpServers"]!)[name]!;
 }

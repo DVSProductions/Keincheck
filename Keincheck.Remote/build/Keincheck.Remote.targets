@@ -30,6 +30,7 @@
   <PropertyGroup>
     <KeincheckRemoteEnroll Condition="'$(KeincheckRemoteEnroll)' == ''">false</KeincheckRemoteEnroll>
     <KeincheckRemoteTarget Condition="'$(KeincheckRemoteTarget)' == ''">$(COMPUTERNAME)</KeincheckRemoteTarget>
+    <KeincheckRemoteTarget Condition="'$(KeincheckRemoteTarget)' == ''">$([System.Environment]::MachineName)</KeincheckRemoteTarget>
     <KeincheckRemoteRenewWithinDays Condition="'$(KeincheckRemoteRenewWithinDays)' == ''">14</KeincheckRemoteRenewWithinDays>
     <KeincheckRemoteEmbedCredential Condition="'$(KeincheckRemoteEmbedCredential)' == ''">true</KeincheckRemoteEmbedCredential>
   </PropertyGroup>
@@ -76,7 +77,12 @@
     <PropertyGroup Condition="'$(_KeincheckCredentialPath)' == '' and '$(KeincheckRemoteEnroll)' == 'true'">
       <_KeincheckHubExe Condition="'$(KeincheckHubExe)' != ''">$(KeincheckHubExe)</_KeincheckHubExe>
       <_KeincheckHubExe Condition="'$(_KeincheckHubExe)' == '' and '$(KEINCHECK_HUB_EXE)' != ''">$(KEINCHECK_HUB_EXE)</_KeincheckHubExe>
-      <_KeincheckHubExe Condition="'$(_KeincheckHubExe)' == ''">$(LOCALAPPDATA)\Keincheck.Hub\current\Keincheck.Hub.exe</_KeincheckHubExe>
+      <!-- Default install locations. Linux: the link to the AppImage the hub keeps in its data directory (HubInstallLocation). -->
+      <_KeincheckHubExe Condition="'$(_KeincheckHubExe)' == '' and '$(OS)' == 'Windows_NT'">$(LOCALAPPDATA)\Keincheck.Hub\current\Keincheck.Hub.exe</_KeincheckHubExe>
+      <_KeincheckHubExe Condition="'$(_KeincheckHubExe)' == '' and $([MSBuild]::IsOSPlatform('OSX')) and Exists('$(HOME)/Applications/Keincheck Hub.app')">$(HOME)/Applications/Keincheck Hub.app/Contents/MacOS/Keincheck.Hub</_KeincheckHubExe>
+      <_KeincheckHubExe Condition="'$(_KeincheckHubExe)' == '' and $([MSBuild]::IsOSPlatform('OSX'))">/Applications/Keincheck Hub.app/Contents/MacOS/Keincheck.Hub</_KeincheckHubExe>
+      <_KeincheckHubExe Condition="'$(_KeincheckHubExe)' == '' and '$(XDG_DATA_HOME)' != ''">$(XDG_DATA_HOME)/Keincheck/bin/Keincheck.Hub</_KeincheckHubExe>
+      <_KeincheckHubExe Condition="'$(_KeincheckHubExe)' == ''">$(HOME)/.local/share/Keincheck/bin/Keincheck.Hub</_KeincheckHubExe>
     </PropertyGroup>
 
     <Warning Condition="'$(_KeincheckCredentialPath)' == '' and '$(KeincheckRemoteEnroll)' == 'true' and !Exists('$(_KeincheckHubExe)')"

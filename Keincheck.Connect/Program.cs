@@ -25,6 +25,12 @@ public static class Program
     /// <summary>How long to wait for the child hub process to grab its single-instance mutex.</summary>
     private static readonly TimeSpan HubLaunchTimeout = TimeSpan.FromSeconds(15);
 
+    /// <summary>
+    /// How long to try the pipe for an already-running hub where no mutex can say. A listening
+    /// socket accepts at once, so this only has to outlast scheduling noise.
+    /// </summary>
+    private static readonly TimeSpan PipeProbeTimeout = TimeSpan.FromSeconds(1);
+
     public static async Task<int> Main(string[] args)
     {
         if (WantsHelp(args))
@@ -43,12 +49,8 @@ public static class Program
 
         try
         {
-            await EnsureHubRunningAsync(hubPath, pipeName, lifetime.Token).ConfigureAwait(false);
-
-            // ConnectAsync retries/backs off until the hub's MCP pipe is actually
-            // listening — this (not the mutex) is the real "endpoint reachable" gate.
-            await using var channel = await PipeTransport.ConnectAsync(
-                pipeName, HubReadyTimeout, lifetime.Token).ConfigureAwait(false);
+            await using var channel = await ConnectToHubAsync(hubPath, pipeName, lifetime.Token)
+                .ConfigureAwait(false);
 
             Log($"connected to hub on pipe '{pipeName}'");
             await PumpAsync(channel.Stream, lifetime.Token).ConfigureAwait(false);
@@ -123,35 +125,77 @@ public static class Program
     }
 
     /// <summary>
-    /// Returns once a hub is up and (best-effort) about to be reachable. If the per-user
-    /// single-instance mutex already exists a hub is running; otherwise this launches the
-    /// hub exe and waits for it to claim the mutex. Final reachability of the MCP pipe is
-    /// proven by the caller's <see cref="PipeTransport.ConnectAsync"/> retry loop.
+    /// Returns a connection to the hub's MCP pipe, launching the hub first if none is running.
     /// </summary>
-    private static async Task EnsureHubRunningAsync(string? hubPath, string pipeName, CancellationToken ct)
+    /// <remarks>
+    /// <para>Where the platform has named mutexes the per-user single-instance mutex is the fast
+    /// answer to "is a hub up": if it exists one is; otherwise this launches the hub exe and
+    /// waits for it to claim the mutex.</para>
+    /// <para>NativeAOT has no named mutexes on Linux or macOS, so there this shim cannot see
+    /// the mutex at all, and waiting for it to appear used to fail every connection after 15
+    /// seconds, whether a hub was running or not. There the pipe answers instead (it is the
+    /// authoritative check anyway: two hubs cannot serve one name). A short connect finds a
+    /// hub that is already up, and that connection becomes the session, so the hub never sees
+    /// a throwaway probe.</para>
+    /// <para>Either way, final reachability is proven by <see cref="PipeTransport.ConnectAsync"/>,
+    /// whose backoff covers the gap between "process up" and "pipe listening".</para>
+    /// </remarks>
+    private static async Task<PipeChannel> ConnectToHubAsync(string? hubPath, string pipeName, CancellationToken ct)
     {
-        if (IsHubRunning())
+        switch (IsHubRunning())
         {
-            Log("hub already running");
-            return;
+            case true:
+                Log("hub already running");
+                break;
+
+            case false:
+                LaunchHub(ResolveLaunchTarget(hubPath));
+                await WaitForHubMutexAsync(ct).ConfigureAwait(false);
+                break;
+
+            case null:
+                Log("no named mutex on this platform; asking the pipe whether a hub is up");
+                try
+                {
+                    var existing = await PipeTransport.ConnectAsync(pipeName, PipeProbeTimeout, ct)
+                        .ConfigureAwait(false);
+                    Log("hub already running");
+                    return existing;
+                }
+                catch (TimeoutException)
+                {
+                    // Nobody is serving the pipe: start a hub, then let the connect below wait.
+                }
+
+                LaunchHub(ResolveLaunchTarget(hubPath));
+                break;
         }
 
+        return await PipeTransport.ConnectAsync(pipeName, HubReadyTimeout, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>The hub executable to start: <c>--hub-exe</c>, else <see cref="ResolveHubExe"/>.</summary>
+    private static string ResolveLaunchTarget(string? hubPath)
+    {
         var exe = hubPath ?? ResolveHubExe();
         if (exe is null || !File.Exists(exe))
             throw new FileNotFoundException(
                 "Hub is not running and the hub executable was not found. " +
                 "Pass --hub-exe <path> or set KEINCHECK_HUB_EXE.", exe ?? "(null)");
+        return exe;
+    }
 
-        Log($"launching hub: {exe}");
-        LaunchHub(exe);
-
-        // Wait for the hub to grab its single-instance mutex (process is up). The pipe
-        // may still be a beat behind — ConnectAsync's backoff covers that final gap.
+    /// <summary>
+    /// Waits for a just-launched hub to grab its single-instance mutex (process is up). The
+    /// pipe may still be a beat behind; the caller's connect backoff covers that final gap.
+    /// </summary>
+    private static async Task WaitForHubMutexAsync(CancellationToken ct)
+    {
         var deadline = DateTime.UtcNow + HubLaunchTimeout;
         while (DateTime.UtcNow < deadline)
         {
             ct.ThrowIfCancellationRequested();
-            if (IsHubRunning())
+            if (IsHubRunning() == true)
             {
                 Log("hub is up");
                 return;
@@ -168,6 +212,7 @@ public static class Program
     /// </summary>
     private static void LaunchHub(string exe)
     {
+        Log($"launching hub: {exe}");
         var psi = new ProcessStartInfo
         {
             FileName = exe,
@@ -187,9 +232,10 @@ public static class Program
 
     /// <summary>
     /// True if the hub's per-user single-instance mutex already exists (the hub holds it
-    /// for its lifetime). We open without owning; success means a hub is up.
+    /// for its lifetime), false if it does not, and <c>null</c> when this platform cannot
+    /// tell: NativeAOT on Linux and macOS has no named mutexes. We open without owning.
     /// </summary>
-    private static bool IsHubRunning()
+    private static bool? IsHubRunning()
     {
         try
         {
@@ -211,9 +257,8 @@ public static class Program
         }
         catch (Exception ex) when (ex is PlatformNotSupportedException or NotSupportedException or IOException)
         {
-            // No named mutex on this platform. "No hub" is the safe answer: the shim then
-            // launches one, and a hub that is already up exits on its own election. Guessing
-            // the other way would leave the shim waiting on a pipe nobody is serving.
+            // No named mutex on this platform; the caller asks the pipe instead.
+            return null;
         }
         return false;
     }
@@ -222,7 +267,9 @@ public static class Program
     /// Resolves the hub executable. Order:
     /// <list type="number">
     ///   <item><c>KEINCHECK_HUB_EXE</c> environment override (explicit deployment path).</item>
-    ///   <item>Co-located next to this shim (Velopack install layout).</item>
+    ///   <item>Co-located next to this shim: the Velopack install layout on Windows and
+    ///         macOS, and on Linux the persistent copy an AppImage hub keeps in its data
+    ///         directory, where <c>Keincheck.Hub</c> is a link to the <c>.AppImage</c>.</item>
     ///   <item>Dev fallback: the sibling <c>Keincheck.Hub/bin/{Config}/net*/</c> output,
     ///         discovered by walking up from the shim's bin dir to the solution root.</item>
     /// </list>
@@ -233,9 +280,8 @@ public static class Program
         if (!string.IsNullOrWhiteSpace(fromEnv) && File.Exists(fromEnv))
             return fromEnv;
 
-        // 1) Co-located deployment: hub exe sits next to this shim.
-        //    TODO(velopack): the production install lays Connect + Hub side by side in the
-        //    Velopack "current" directory; this branch covers that without code changes.
+        // 1) Co-located deployment: hub exe sits next to this shim. Starting the AppImage
+        //    link gives the hub a mount of its own, which lives exactly as long as it does.
         var baseDir = AppContext.BaseDirectory;
         var coLocated = ProbeHubExe(baseDir);
         if (coLocated is not null)

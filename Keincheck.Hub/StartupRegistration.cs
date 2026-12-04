@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Runtime.Versioning;
 using System.Text;
 using Microsoft.Win32;
@@ -74,7 +73,7 @@ public static class StartupRegistration
     [SupportedOSPlatform("windows")]
     private static bool RegisterWindows()
     {
-        var exe = ExecutablePath();
+        var exe = HubInstallLocation.HubLaunchPath();
         if (exe is null)
             return false;
 
@@ -111,7 +110,7 @@ public static class StartupRegistration
     /// </summary>
     private static bool RegisterLinux()
     {
-        var exe = ExecutablePath();
+        var exe = HubInstallLocation.HubLaunchPath();
         if (exe is null)
             return false;
 
@@ -158,7 +157,7 @@ public static class StartupRegistration
     /// </summary>
     private static bool RegisterMacOS()
     {
-        var exe = ExecutablePath();
+        var exe = HubInstallLocation.HubLaunchPath();
         if (exe is null)
             return false;
 
@@ -221,26 +220,5 @@ public static class StartupRegistration
         return string.IsNullOrEmpty(home)
             ? Environment.GetEnvironmentVariable("HOME") ?? "."
             : home;
-    }
-
-    private static string? ExecutablePath()
-    {
-        // Prefer the real host executable (Process.MainModule) over the managed dll path so
-        // the registration points at a directly-launchable target. On Windows that means
-        // insisting on a .exe; the POSIX hosts are extension-less, so any non-empty path from
-        // the process itself is the right answer there.
-        try
-        {
-            var path = Process.GetCurrentProcess().MainModule?.FileName;
-            if (!string.IsNullOrEmpty(path)
-                && (!OperatingSystem.IsWindows() || path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)))
-            {
-                return path;
-            }
-        }
-        catch { /* fall through */ }
-
-        var entry = Environment.ProcessPath;
-        return string.IsNullOrEmpty(entry) ? null : entry;
     }
 }

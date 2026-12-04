@@ -7,7 +7,7 @@ namespace Keincheck.Wpf.Demo;
 /// WPF entry point for the Keincheck demo. The analog of the Avalonia
 /// <c>Keincheck.Demo</c> <c>Program.UseMcpClient</c> wiring: on startup it attaches the
 /// thin broker client via <see cref="ApplicationClientExtensions.UseKeincheckClient"/>,
-/// registering this app with the hub as <c>"wpfdemo"</c> over the named pipe. The 22
+/// registering this app with the hub as <c>"wpfdemo"</c> over the named pipe. The 27
 /// Core tools then drive this window through the <c>WpfUiAdapter</c> exactly like an
 /// Avalonia client (it appears in <c>hub_list_clients</c>, <c>hub_select_client</c>
 /// targets it, and the inspection/automation/input tools operate on it).
