@@ -1,7 +1,10 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Shapes;
 using Avalonia.Controls.Templates;
 using Avalonia.Data;
+using Avalonia.Data.Converters;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -12,13 +15,15 @@ namespace Keincheck.Hub;
 
 /// <summary>
 /// The hub's status window (built in code to match the project's XAML-free style). It
-/// shows the "AI is driving X" banner, the live client list with per-row launch /
-/// restart / read-only / make-active controls, and a scrolling audit log of AI tool
-/// calls. Closing the window hides it (the daemon stays in the tray).
+/// shows which agents are connected and what each is driving, the live client list with
+/// per-row launch / restart / read-only / make-active controls, and a scrolling audit log of
+/// AI tool calls. Closing the window hides it (the daemon stays in the tray).
 /// </summary>
-public sealed class HubWindow : Window
+/// <remarks>Colours, type and the style classes used here live in <see cref="HubTheme"/>.</remarks>
+public sealed partial class HubWindow : Window
 {
     private readonly HubViewModel _vm;
+    private ListBox? _audit;
 
     public HubWindow(HubViewModel vm)
     {
@@ -31,12 +36,19 @@ public sealed class HubWindow : Window
         // Taller than the old 520: with the audit pane now sharing the window rather than
         // owning a fixed 160px, the default should show a useful amount of both panes before
         // anyone has to drag anything.
-        Height = 620;
+        Height = 640;
         MinWidth = 480;
         MinHeight = 360;
 
         Content = BuildLayout();
     }
+
+    /// <summary>
+    /// Raised when the operator picks a client under "Set up AI assistant". The app runs the
+    /// same setup the tray menu does; the window only asks for it. Without this, a desktop
+    /// with no tray (stock GNOME) had no way to reach the setup at all after the first-run offer.
+    /// </summary>
+    public event Action<AgentTarget[]>? SetupAgentsRequested;
 
     /// <summary>The hub's version for display (e.g. "v0.8.0"), shared with the tray tooltip.</summary>
     internal static string VersionLabel() => "v" + (HubMetaTools.ResolveHubAssemblyVersion() ?? "?");
@@ -58,6 +70,21 @@ public sealed class HubWindow : Window
         return null;
     }
 
+    /// <summary>
+    /// Opens on the newest audit entry. Entries that arrive while the window is hidden cannot
+    /// be followed (there is no rendered list to scroll), so without this the log opened on
+    /// its oldest lines every time it was shown.
+    /// </summary>
+    protected override void OnOpened(EventArgs e)
+    {
+        base.OnOpened(e);
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (_audit is not null && ScrollerOf(_audit) is { } sv)
+                sv.Offset = new Vector(sv.Offset.X, sv.Extent.Height);
+        }, DispatcherPriority.Background);
+    }
+
     private Control BuildLayout()
     {
         // Star-sized rows either side of a splitter, rather than the audit log's old fixed
@@ -67,129 +94,699 @@ public sealed class HubWindow : Window
         // pane to nothing, which is easy to do by accident and awkward to undo.
         var root = new Grid
         {
-            Margin = new Thickness(12),
+            Margin = new Thickness(HubTheme.S4),
             RowDefinitions =
             [
-                new RowDefinition(GridLength.Auto),                        // banner
-                new RowDefinition(new GridLength(2, GridUnitType.Star)) { MinHeight = 80 },  // clients
+                new RowDefinition(GridLength.Auto),                        // header
+                new RowDefinition(GridLength.Auto),                        // agents
+                new RowDefinition(new GridLength(2, GridUnitType.Star)) { MinHeight = 110 }, // clients
                 new RowDefinition(GridLength.Auto),                        // splitter
-                new RowDefinition(new GridLength(1, GridUnitType.Star)) { MinHeight = 90 },  // audit
+                new RowDefinition(new GridLength(1, GridUnitType.Star)) { MinHeight = 100 }, // audit
             ],
         };
 
-        // --- driving banner -------------------------------------------------
-        var banner = new Border
-        {
-            Background = new SolidColorBrush(Color.FromRgb(0x2D, 0x2D, 0x3A)),
-            CornerRadius = new CornerRadius(6),
-            Padding = new Thickness(12, 8),
-            Margin = new Thickness(0, 0, 0, 10),
-            Child = new TextBlock
-            {
-                FontWeight = FontWeight.SemiBold,
-                Foreground = Brushes.White,
-                [!TextBlock.TextProperty] = new Binding(nameof(HubViewModel.DrivingText)),
-            },
-        };
-        Grid.SetRow(banner, 0);
-        root.Children.Add(banner);
+        var header = BuildHeader();
+        Grid.SetRow(header, 0);
+        root.Children.Add(header);
 
-        // --- client list ----------------------------------------------------
-        var list = new ListBox
-        {
-            [!ItemsControl.ItemsSourceProperty] = new Binding(nameof(HubViewModel.Clients)),
-            ItemTemplate = new FuncDataTemplate<ClientRow>((row, _) => BuildClientRow(row), supportsRecycling: true),
-        };
-        Grid.SetRow(list, 1);
-        root.Children.Add(list);
+        var agents = BuildAgents();
+        Grid.SetRow(agents, 1);
+        root.Children.Add(agents);
+
+        var clients = BuildClients();
+        Grid.SetRow(clients, 2);
+        root.Children.Add(clients);
 
         // --- splitter -------------------------------------------------------
         // Visibly a handle, not just a hit-target. A transparent splitter resizes perfectly well
         // and tells nobody it is there -- and "I can't make the log bigger" is a discoverability
-        // complaint as much as a layout one. The grab area is 8px for the pointer; the drawn
-        // line is 2px so it reads as a divider rather than a chunk of chrome.
+        // complaint as much as a layout one. The grab area is the whole row for the pointer;
+        // what is drawn is a hairline with a short grip on it.
         var splitter = new GridSplitter
         {
             ResizeDirection = GridResizeDirection.Rows,
-            Height = 8,
+            Height = 16,
             HorizontalAlignment = HorizontalAlignment.Stretch,
-            Margin = new Thickness(0, 6, 0, 0),
             Cursor = new Cursor(StandardCursorType.SizeNorthSouth),
-            Background = Brushes.Transparent, // the whole 8px is grabbable, not just the line
+            Background = Brushes.Transparent, // the whole row is grabbable, not just the line
         };
         ToolTip.SetTip(splitter, "Drag to resize the audit log");
+        AutomationProperties.SetName(splitter, "Resize the audit log");
 
-        // The line is drawn by a Border sharing the row, not by the splitter. Setting the
+        // The line is drawn by elements sharing the row, not by the splitter. Setting the
         // splitter's own Background did not render, and replacing its Template would put its
-        // drag behaviour at risk -- so the two concerns are simply separated: the Border is
+        // drag behaviour at risk -- so the two concerns are simply separated: the drawing is
         // what you see, the splitter (on top, transparent) is what you grab.
-        var divider = new Border
+        var hairline = new Border
         {
-            Height = 2,
-            CornerRadius = new CornerRadius(1),
-            Background = new SolidColorBrush(Color.FromRgb(0x50, 0x50, 0x50)),
+            Height = 1,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 6, 0, 0),
             IsHitTestVisible = false, // never steal the drag from the splitter above it
+        }.Brush(Border.BackgroundProperty, HubTheme.Line);
+        var grip = new Border
+        {
+            Width = 36,
+            Height = 4,
+            CornerRadius = new CornerRadius(2),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false,
+        }.Brush(Border.BackgroundProperty, HubTheme.LineStrong);
+
+        foreach (var part in new Control[] { hairline, grip, splitter })
+        {
+            Grid.SetRow(part, 3);
+            root.Children.Add(part);
+        }
+
+        var audit = BuildAudit();
+        Grid.SetRow(audit, 4);
+        root.Children.Add(audit);
+
+        return root;
+    }
+
+    // ---------------------------------------------------------------- header
+
+    private Control BuildHeader()
+    {
+        var header = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("Auto,Auto,Auto,*,Auto"),
+            Margin = new Thickness(0, 0, 0, HubTheme.S4),
         };
-        Grid.SetRow(divider, 2);
-        root.Children.Add(divider);
 
-        Grid.SetRow(splitter, 2);
-        root.Children.Add(splitter);
+        if (HubTheme.Logo(22) is { } logo)
+        {
+            logo.Margin = new Thickness(0, 0, HubTheme.S2, 0);
+            header.Children.Add(logo);
+        }
 
-        // --- audit pane (header + log, sized together) ----------------------
+        var title = HubTheme.Text("Keincheck Hub", "heading");
+        title.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(title, 1);
+        header.Children.Add(title);
+
+        var version = HubTheme.Text(VersionLabel(), "meta");
+        version.VerticalAlignment = VerticalAlignment.Center;
+        version.Margin = new Thickness(HubTheme.S2, 2, 0, 0);
+        Grid.SetColumn(version, 2);
+        header.Children.Add(version);
+
+        // "Set up AI assistant", here as well as in the tray: the same four choices, the same
+        // action. A Linux desktop without a tray host has no other way to reach it.
+        var menu = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedRight };
+        foreach (var (label, targets) in new (string, AgentTarget[])[]
+        {
+            ("Claude Code", [AgentTarget.ClaudeCode]),
+            ("Claude Desktop", [AgentTarget.ClaudeDesktop]),
+            ("Kimi Code", [AgentTarget.KimiCode]),
+            ("All", AgentSetupUi.AllTargets),
+        })
+        {
+            var item = new MenuItem { Header = label };
+            item.Click += (_, _) => SetupAgentsRequested?.Invoke(targets);
+            menu.Items.Add(item);
+        }
+
+        var setup = new DropDownButton
+        {
+            Name = "SetupAgentsButton",
+            Content = "Set up AI assistant",
+            Flyout = menu,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        ToolTip.SetTip(setup,
+            "Add the keincheck-hub MCP server to an AI client's configuration, so it can drive "
+            + "the apps connected here. Restart that client afterwards.");
+        Grid.SetColumn(setup, 4);
+        header.Children.Add(setup);
+
+        return header;
+    }
+
+    // ---------------------------------------------------------------- agents
+
+    /// <summary>
+    /// Which agent is driving which app, one wire per agent. This is the one place the window
+    /// spends its accent colour: the link between an agent and an app is what Keincheck is.
+    /// </summary>
+    private Control BuildAgents()
+    {
+        var heading = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+            Margin = new Thickness(2, 0, 2, HubTheme.S2),
+        };
+        heading.Children.Add(HubTheme.Text("Agents", "section"));
+        var count = HubTheme.Text(null, "meta");
+        count[!TextBlock.TextProperty] = new Binding("Agents.Count")
+        {
+            Converter = new FuncValueConverter<int, string>(n => n == 1 ? "1 connected" : $"{n} connected"),
+        };
+        count[!IsVisibleProperty] = new Binding("Agents.Count") { Converter = IsPositive };
+        Grid.SetColumn(count, 1);
+        heading.Children.Add(count);
+
+        var lines = new ItemsControl
+        {
+            Name = "AgentList",
+            [!ItemsControl.ItemsSourceProperty] = new Binding(nameof(HubViewModel.Agents)),
+            [!IsVisibleProperty] = new Binding("Agents.Count") { Converter = IsPositive },
+            ItemTemplate = new FuncDataTemplate<AgentLink>((_, _) => BuildAgentLine(), supportsRecycling: true),
+            ItemsPanel = new FuncTemplate<Panel?>(() => new StackPanel { Spacing = 6 }),
+        };
+        Grid.SetIsSharedSizeScope(lines, true);
+        AutomationProperties.SetName(lines, "Connected agents");
+
+        // Empty: the view-model's own sentence ("No AI agent connected.") as the headline, so
+        // the designer-path fallback text still shows exactly as the view-model words it.
+        var emptyHeadline = HubTheme.Text(null, "title");
+        emptyHeadline.FontSize = HubTheme.Body;
+        emptyHeadline[!TextBlock.TextProperty] = new Binding(nameof(HubViewModel.DrivingText));
+        var emptyBody = HubTheme.Text(
+            "Agents reach this hub through keincheck-connect. Use Set up AI assistant to add it "
+            + "to Claude Code, Claude Desktop or Kimi Code.", "meta");
+        emptyBody.TextWrapping = TextWrapping.Wrap;
+        var empty = new StackPanel
+        {
+            Spacing = 2,
+            [!IsVisibleProperty] = new Binding("Agents.Count") { Converter = IsZero },
+            Children = { emptyHeadline, emptyBody },
+        };
+
+        var panel = new Border
+        {
+            Padding = new Thickness(HubTheme.S4 - 2, HubTheme.S3),
+            Child = new Panel { Children = { lines, empty } },
+        };
+        panel.Classes.Add("panel");
+
+        return new StackPanel
+        {
+            Margin = new Thickness(0, 0, 0, HubTheme.S4),
+            Children = { heading, panel },
+        };
+    }
+
+    private static Control BuildAgentLine()
+    {
+        var grid = new Grid
+        {
+            ColumnDefinitions =
+            {
+                new ColumnDefinition(GridLength.Auto) { SharedSizeGroup = "agent" },
+                new ColumnDefinition(new GridLength(64)),
+                new ColumnDefinition(GridLength.Star),
+            },
+        };
+
+        var agent = HubTheme.Text(null, "mono");
+        agent.FontWeight = FontWeight.SemiBold;
+        agent.VerticalAlignment = VerticalAlignment.Center;
+        agent[!TextBlock.TextProperty] = new Binding(nameof(AgentLink.Agent));
+        grid.Children.Add(agent);
+
+        // The wire: node, line, node -- the logo's spoke, drawn small. A dashed, hollow-ended
+        // wire when the agent has not picked an app, so the state survives without colour.
+        var hasTarget = new Binding(nameof(AgentLink.ClientId)) { Converter = ObjectConverters.IsNotNull };
+        var noTarget = new Binding(nameof(AgentLink.ClientId)) { Converter = ObjectConverters.IsNull };
+
+        var wire = new Grid { Margin = new Thickness(HubTheme.S3, 0, HubTheme.S3, 0), VerticalAlignment = VerticalAlignment.Center, Height = 8 };
+        var solid = new Border { Height = 2, Margin = new Thickness(4, 0), VerticalAlignment = VerticalAlignment.Center, [!IsVisibleProperty] = hasTarget }
+            .Brush(Border.BackgroundProperty, HubTheme.Accent);
+        var dashed = new Line
+        {
+            StartPoint = new Point(0, 0),
+            EndPoint = new Point(30, 0),
+            StrokeThickness = 1.5,
+            StrokeDashArray = [2, 2],
+            Margin = new Thickness(6, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            [!IsVisibleProperty] = noTarget,
+        }.Brush(Shape.StrokeProperty, HubTheme.InkMuted);
+        var from = new Ellipse { Width = 7, Height = 7, HorizontalAlignment = HorizontalAlignment.Left }
+            .Brush(Shape.FillProperty, HubTheme.Accent);
+        var toOn = new Ellipse { Width = 8, Height = 8, HorizontalAlignment = HorizontalAlignment.Right, [!IsVisibleProperty] = hasTarget }
+            .Brush(Shape.FillProperty, HubTheme.Accent);
+        var toOff = new Ellipse { Width = 8, Height = 8, StrokeThickness = 1.5, HorizontalAlignment = HorizontalAlignment.Right, [!IsVisibleProperty] = noTarget }
+            .Brush(Shape.StrokeProperty, HubTheme.InkMuted);
+        wire.Children.Add(solid);
+        wire.Children.Add(dashed);
+        wire.Children.Add(from);
+        wire.Children.Add(toOn);
+        wire.Children.Add(toOff);
+        Grid.SetColumn(wire, 1);
+        grid.Children.Add(wire);
+
+        var name = HubTheme.Text(null);
+        name.FontWeight = FontWeight.SemiBold;
+        name.VerticalAlignment = VerticalAlignment.Center;
+        name.TextTrimming = TextTrimming.CharacterEllipsis;
+        name[!TextBlock.TextProperty] = new Binding(nameof(AgentLink.Target)) { TargetNullValue = "No app selected" };
+
+        var id = HubTheme.Text(null, "mono", "muted");
+        id.VerticalAlignment = VerticalAlignment.Center;
+        id.Margin = new Thickness(HubTheme.S2, 1, 0, 0);
+        id.TextTrimming = TextTrimming.CharacterEllipsis;
+        id[!TextBlock.TextProperty] = new Binding(nameof(AgentLink.ClientId));
+        id[!IsVisibleProperty] = hasTarget;
+
+        var target = new DockPanel { LastChildFill = true };
+        DockPanel.SetDock(name, Dock.Left);
+        target.Children.Add(name);
+        target.Children.Add(id);
+        // An agent with no app picked is not an error, just idle: say so in the muted voice.
+        name.BindClass("muted", noTarget, null!);
+        Grid.SetColumn(target, 2);
+        grid.Children.Add(target);
+
+        return grid;
+    }
+
+    // ---------------------------------------------------------------- clients
+
+    private Control BuildClients()
+    {
+        var pane = new Grid { RowDefinitions = new RowDefinitions("Auto,*") };
+
+        var heading = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+            Margin = new Thickness(2, 0, 2, HubTheme.S2),
+        };
+        heading.Children.Add(HubTheme.Text("Apps", "section"));
+        var summary = HubTheme.Text(null, "meta");
+        Grid.SetColumn(summary, 1);
+        heading.Children.Add(summary);
+        pane.Children.Add(heading);
+        TrackClientSummary(summary);
+
+        var list = new ListBox
+        {
+            Name = "ClientList",
+            [!ItemsControl.ItemsSourceProperty] = new Binding(nameof(HubViewModel.Clients)),
+            ItemTemplate = new FuncDataTemplate<ClientRow>((_, _) => BuildClientRow(), supportsRecycling: true),
+        };
+        list.Classes.Add("rows");
+        list.Classes.Add("actions");
+        AutomationProperties.SetName(list, "Apps");
+        // Tab walks through every row's buttons and toggle. A ListBox is a single tab stop by
+        // default, which left the per-row actions unreachable from the keyboard; the rows
+        // themselves hold nothing to select, so they step aside as focus targets.
+        KeyboardNavigation.SetTabNavigation(list, KeyboardNavigationMode.Continue);
+
+        var empty = EmptyState(
+            "No apps yet",
+            "An app shows up here when it starts with Keincheck enabled, and stays listed so it "
+            + "can be launched again later.");
+        empty[!IsVisibleProperty] = new Binding("Clients.Count") { Converter = IsZero };
+
+        var panel = new Border
+        {
+            ClipToBounds = true,
+            Child = new Panel { Children = { list, empty } },
+        };
+        panel.Classes.Add("panel");
+        Grid.SetRow(panel, 1);
+        pane.Children.Add(panel);
+
+        return pane;
+    }
+
+    /// <summary>Keeps "3 connected, 1 offline" in step with the list.</summary>
+    private void TrackClientSummary(TextBlock summary)
+    {
+        void Update()
+        {
+            var connected = _vm.Clients.Count(c => c.IsConnected);
+            var offline = _vm.Clients.Count - connected;
+            summary.Text = (connected, offline) switch
+            {
+                (0, 0) => string.Empty,
+                (_, 0) => $"{connected} connected",
+                (0, _) => $"{offline} offline",
+                _ => $"{connected} connected, {offline} offline",
+            };
+        }
+
+        void OnRow(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName is nameof(ClientRow.IsConnected))
+                Update();
+        }
+
+        foreach (var row in _vm.Clients)
+            row.PropertyChanged += OnRow;
+        _vm.Clients.CollectionChanged += (_, e) =>
+        {
+            foreach (var row in e.NewItems?.OfType<ClientRow>() ?? [])
+                row.PropertyChanged += OnRow;
+            foreach (var row in e.OldItems?.OfType<ClientRow>() ?? [])
+                row.PropertyChanged -= OnRow;
+            Update();
+        };
+        Update();
+    }
+
+    /// <summary>
+    /// One client: a status mark, the name and its state chips, the id and vitals underneath,
+    /// and the actions on the right (wrapping under the vitals when the window is narrow).
+    /// </summary>
+    /// <remarks>
+    /// Everything reads the row from <c>DataContext</c> at the moment it is used, never from a
+    /// variable captured when the template was built: the list recycles row controls, and a
+    /// captured row would send a click to whichever client the control showed first.
+    /// </remarks>
+    internal Control BuildClientRow()
+    {
+        var grid = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"),
+            RowDefinitions = new RowDefinitions("Auto,Auto,Auto"),
+            Margin = new Thickness(HubTheme.S3, 10, HubTheme.S3, 10),
+        };
+
+        // Connected is a filled dot, offline a hollow ring: the shape carries it, the colour
+        // only agrees, and the vitals line says it in words.
+        var on = new Ellipse { Width = 9, Height = 9, [!IsVisibleProperty] = new Binding(nameof(ClientRow.IsConnected)) }
+            .Brush(Shape.FillProperty, HubTheme.Ok);
+        var off = new Ellipse
+        {
+            Width = 9,
+            Height = 9,
+            StrokeThickness = 1.5,
+            [!IsVisibleProperty] = new Binding(nameof(ClientRow.IsConnected)) { Converter = BoolConverters.Not },
+        }.Brush(Shape.StrokeProperty, HubTheme.InkMuted);
+        var mark = new Panel
+        {
+            Width = 9,
+            Height = 9,
+            Margin = new Thickness(0, 0, HubTheme.S3 - 2, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Children = { on, off },
+        };
+        grid.Children.Add(mark);
+
+        // name + chips
+        var title = HubTheme.Text(null, "title");
+        title.TextTrimming = TextTrimming.CharacterEllipsis;
+        title.VerticalAlignment = VerticalAlignment.Center;
+        title[!TextBlock.TextProperty] = new Binding(nameof(ClientRow.Display));
+
+        var active = HubTheme.Chip("Active", "solid");
+        active[!IsVisibleProperty] = new Binding(nameof(ClientRow.IsActive));
+        ToolTip.SetTip(active, "New agents start on this app. Make active points every connected agent here.");
+        var remote = HubTheme.Chip("Remote", "remote");
+        remote[!IsVisibleProperty] = new Binding(nameof(ClientRow.IsRemote));
+        ToolTip.SetTip(remote, "Runs on another machine. The hub cannot launch or restart it.");
+        var driven = HubTheme.Chip(string.Empty, "accent");
+        ((TextBlock)driven.Child!)[!TextBlock.TextProperty] = new Binding(nameof(ClientRow.ClaimedBy)) { StringFormat = "Driven by {0}" };
+        driven[!IsVisibleProperty] = new Binding(nameof(ClientRow.IsClaimed));
+
+        var line1 = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
+        line1.Children.Add(title);
+        foreach (var chip in new Control[] { active, driven, remote })
+        {
+            chip.Margin = new Thickness(HubTheme.S2 - 2, 1, 0, 1);
+            line1.Children.Add(chip);
+        }
+        Grid.SetColumn(line1, 1);
+        grid.Children.Add(line1);
+
+        // read-only toggle
+        var readOnly = new CheckBox
+        {
+            Content = "Read-only",
+            Margin = new Thickness(HubTheme.S2, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            [!ToggleButton_IsCheckedProperty()] = new Binding(nameof(ClientRow.ReadOnly)) { Mode = BindingMode.OneWay },
+        };
+        readOnly.Classes.Add("compact");
+        readOnly.Classes.Add("warn");
+        ToolTip.SetTip(readOnly, "Agents can look but not change anything: every tool that would change this app is refused.");
+        readOnly.IsCheckedChanged += (_, _) =>
+        {
+            if (readOnly.DataContext is not ClientRow row)
+                return;
+            var v = readOnly.IsChecked ?? false;
+            if (v != row.ReadOnly)
+                _vm.SetReadOnly(row.ClientId, v);
+        };
+        Grid.SetColumn(readOnly, 2);
+        grid.Children.Add(readOnly);
+
+        // id + vitals
+        var id = HubTheme.Text(null, "mono", "muted");
+        id.VerticalAlignment = VerticalAlignment.Center;
+        id[!TextBlock.TextProperty] = new Binding(nameof(ClientRow.ClientId));
+        var vitals = HubTheme.Text(null, "meta");
+        vitals.VerticalAlignment = VerticalAlignment.Center;
+        vitals.TextTrimming = TextTrimming.CharacterEllipsis;
+        vitals.Margin = new Thickness(HubTheme.S2, 0, 0, 0);
+        // StatusLine is the row's "something changed" signal (it is raised for every field it
+        // summarises); the text itself is rebuilt from the row so the chips above are not
+        // repeated here.
+        vitals[!TextBlock.TextProperty] = new MultiBinding
+        {
+            Bindings = { new Binding(nameof(ClientRow.StatusLine)), new Binding(".") },
+            Converter = new FuncMultiValueConverter<object?, string>(v => v.LastOrDefault() is ClientRow r ? Vitals(r) : string.Empty),
+        };
+        var line2 = new DockPanel { Margin = new Thickness(0, 3, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        DockPanel.SetDock(id, Dock.Left);
+        line2.Children.Add(id);
+        line2.Children.Add(vitals);
+        Grid.SetRow(line2, 1);
+        Grid.SetColumn(line2, 1);
+        grid.Children.Add(line2);
+
+        // actions
+        // make-active
+        var activate = new Button { Content = "Make active" };
+        ToolTip.SetTip(activate, "Point every connected agent at this app.");
+        activate.Click += (s, _) =>
+        {
+            if ((s as Control)?.DataContext is ClientRow row)
+                _vm.SelectActive(row.ClientId);
+        };
+
+        // Release the write-claim. Only one agent at a time may drive an app, and the claim
+        // is normally released when that agent disconnects — so this is the operator's way
+        // out of the one case that cannot resolve itself: an agent that died without its
+        // transport closing still holds the app until the idle timeout. Enabled only while
+        // somebody actually holds it, so the button never invites a no-op.
+        var release = new Button
+        {
+            Content = "Release",
+            [!Button.IsEnabledProperty] = new Binding(nameof(ClientRow.IsClaimed)) { Mode = BindingMode.OneWay },
+        };
+        ToolTip.SetTip(release,
+            "Free this app from the agent currently driving it, so another agent can take over. "
+            + "Use when an agent has gone away without releasing.");
+        release.Click += (s, _) =>
+        {
+            if ((s as Control)?.DataContext is ClientRow row)
+                _vm.ReleaseClaim(row.ClientId);
+        };
+
+        // launch / restart -- disabled for a remote client, whose process is on another
+        // machine. The broker refuses these anyway; greying them out means the operator is
+        // never left wondering why a button did nothing.
+        var launch = new Button
+        {
+            Content = "Launch",
+            [!Button.IsEnabledProperty] = new Binding(nameof(ClientRow.CanLaunch)),
+            [!ToolTip.TipProperty] = new Binding(nameof(ClientRow.CanLaunch))
+            {
+                Converter = new FuncValueConverter<bool, string?>(can => can
+                    ? null
+                    : "This client is on another machine; the hub cannot start processes there."),
+            },
+        };
+        launch.Click += async (s, _) =>
+        {
+            if ((s as Control)?.DataContext is ClientRow row)
+                await _vm.LaunchAsync(row.ClientId);
+        };
+
+        var restart = new Button
+        {
+            Content = "Restart",
+            [!Button.IsEnabledProperty] = new Binding(nameof(ClientRow.CanLaunch)),
+            [!ToolTip.TipProperty] = new Binding(nameof(ClientRow.CanLaunch))
+            {
+                Converter = new FuncValueConverter<bool, string?>(can => can
+                    ? null
+                    : "This client is on another machine; the hub cannot restart it."),
+            },
+        };
+        restart.Click += async (s, _) =>
+        {
+            if ((s as Control)?.DataContext is ClientRow row)
+                await _vm.RestartAsync(row.ClientId);
+        };
+
+        var actions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = HubTheme.S1,
+            Margin = new Thickness(HubTheme.S2, 3, 0, 0),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        foreach (var button in new[] { activate, release, launch, restart })
+        {
+            button.Classes.Add("compact");
+            // A disabled button's tooltip is the only explanation of why it is disabled.
+            ToolTip.SetShowOnDisabled(button, true);
+            actions.Children.Add(button);
+        }
+        Grid.SetRow(actions, 1);
+        Grid.SetColumn(actions, 2);
+        grid.Children.Add(actions);
+
+        // Narrow window: the actions move under the vitals instead of squeezing the name out.
+        grid.SizeChanged += (_, e) =>
+        {
+            var narrow = e.NewSize.Width - mark.Bounds.Width - actions.DesiredSize.Width < 230;
+            Grid.SetRow(actions, narrow ? 2 : 1);
+            Grid.SetColumn(actions, narrow ? 1 : 2);
+            Grid.SetColumnSpan(actions, narrow ? 2 : 1);
+            actions.HorizontalAlignment = narrow ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+            actions.Margin = narrow ? new Thickness(0, HubTheme.S2, 0, 0) : new Thickness(HubTheme.S2, 3, 0, 0);
+        };
+
+        return grid;
+    }
+
+    /// <summary>The row's second line: connected or not, its process, its tool count.</summary>
+    private static string Vitals(ClientRow row)
+    {
+        var parts = new List<string> { row.IsConnected ? "Connected" : "Offline" };
+        if (row.Info.ProcessId > 0 && !row.IsRemote)
+            parts.Add($"pid {row.Info.ProcessId}");
+        parts.Add(row.ToolCount == 1 ? "1 tool" : $"{row.ToolCount} tools");
+        return string.Join(" · ", parts);
+    }
+
+    // ---------------------------------------------------------------- audit
+
+    private Control BuildAudit()
+    {
         // Header and log share one star row so the splitter has exactly two panes to move
         // between. With the header in its own Auto row the splitter's neighbour would have
         // been that header, which cannot resize, and the drag would do nothing.
-        var auditPane = new Grid { RowDefinitions = new RowDefinitions("Auto,*") };
-        Grid.SetRow(auditPane, 3);
-        root.Children.Add(auditPane);
+        var pane = new Grid { RowDefinitions = new RowDefinitions("Auto,*") };
 
-        // --- audit header (+ hub version on the right) ----------------------
-        var auditHeader = new Grid
+        var heading = new Grid
         {
             ColumnDefinitions = new ColumnDefinitions("*,Auto"),
-            Margin = new Thickness(2, 6, 0, 4),
+            Margin = new Thickness(2, 0, 2, HubTheme.S2),
         };
-        auditHeader.Children.Add(new TextBlock
-        {
-            Text = "Audit log — AI tool calls",
-            FontWeight = FontWeight.SemiBold,
-        });
-        var version = new TextBlock
-        {
-            Text = $"Keincheck Hub {VersionLabel()}",
-            FontSize = 11,
-            Foreground = Brushes.Gray,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 2, 0),
-        };
-        Grid.SetColumn(version, 1);
-        auditHeader.Children.Add(version);
-        Grid.SetRow(auditHeader, 0);
-        auditPane.Children.Add(auditHeader);
+        heading.Children.Add(HubTheme.Text("Audit log", "section"));
+        var hint = HubTheme.Text("AI tool calls and hub events, newest last", "meta");
+        Grid.SetColumn(hint, 1);
+        heading.Children.Add(hint);
+        pane.Children.Add(heading);
 
-        // --- audit log ------------------------------------------------------
         var audit = new ListBox
         {
+            Name = "AuditLog",
             [!ItemsControl.ItemsSourceProperty] = new Binding(nameof(HubViewModel.Audit)),
-            FontFamily = new FontFamily("Consolas, Menlo, monospace"),
-            FontSize = 12,
+            ItemTemplate = new FuncDataTemplate<string>((line, _) => BuildAuditLine(line), supportsRecycling: false),
+            // Not virtualized: the view-model keeps at most 200 lines, and a virtualizing panel
+            // only estimates the height of lines it has not laid out -- so with wrapped error
+            // lines "scroll to the end" stopped short of the newest entry.
+            ItemsPanel = new FuncTemplate<Panel?>(() => new StackPanel()),
+            Padding = new Thickness(0, HubTheme.S1),
         };
-        var auditScroll = new Border
+        audit.Classes.Add("rows");
+        audit.Classes.Add("log");
+        AutomationProperties.SetName(audit, "Audit log");
+        _audit = audit;
+
+        var empty = EmptyState(
+            "No tool calls yet",
+            "Every call an agent makes, and every app that attaches or is released, is listed here as it happens.");
+        empty[!IsVisibleProperty] = new Binding("Audit.Count") { Converter = IsZero };
+
+        var panel = new Border
         {
-            BorderBrush = new SolidColorBrush(Color.FromRgb(0x44, 0x44, 0x44)),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(4),
-            Child = audit,
+            ClipToBounds = true,
+            Child = new Panel { Children = { audit, empty } },
         };
-        Grid.SetRow(auditScroll, 1);
-        auditPane.Children.Add(auditScroll);
+        panel.Classes.Add("panel");
+        panel.Classes.Add("sunken");
+        Grid.SetRow(panel, 1);
+        pane.Children.Add(panel);
 
         KeepAuditScrolled(audit, _vm.Audit);
 
-        return root;
+        return pane;
+    }
+
+    /// <summary>
+    /// One audit line, split into its time, its outcome mark and the rest. The mark keeps its
+    /// glyph (the colour only agrees with it), and a failed call is tinted as a whole so it
+    /// stands out of a long run of successes.
+    /// </summary>
+    private static Control BuildAuditLine(string? line)
+    {
+        var (time, mark, body, tone) = ParseAuditLine(line ?? string.Empty);
+
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,22,*") };
+
+        var t = HubTheme.Text(time, "mono", "muted");
+        t.Margin = new Thickness(0, 0, HubTheme.S2, 0);
+        grid.Children.Add(t);
+
+        var m = HubTheme.Text(mark, "mono");
+        m.FontWeight = FontWeight.Bold;
+        m.HorizontalAlignment = HorizontalAlignment.Center;
+        if (tone is not null)
+            m.Classes.Add(tone);
+        Grid.SetColumn(m, 1);
+        grid.Children.Add(m);
+
+        var b = HubTheme.Text(body, "mono");
+        b.TextWrapping = TextWrapping.Wrap;
+        if (tone is "danger")
+            b.Classes.Add("danger");
+        Grid.SetColumn(b, 2);
+        grid.Children.Add(b);
+
+        return grid;
+    }
+
+    /// <summary>
+    /// Splits an <see cref="AuditEntry.Summary"/> (or a hub note) into its parts. Anything not
+    /// in the expected shape is shown whole, never dropped.
+    /// </summary>
+    internal static (string Time, string Mark, string Body, string? Tone) ParseAuditLine(string line)
+    {
+        // "HH:mm:ss  <mark> <rest>"
+        if (line.Length < 10 || line[2] != ':' || line[5] != ':')
+            return (string.Empty, string.Empty, line, null);
+
+        var time = line[..8];
+        var rest = line[8..].TrimStart();
+        if (rest.Length == 0)
+            return (time, string.Empty, string.Empty, null);
+
+        var (mark, tone) = rest[0] switch
+        {
+            '✓' => ("✓", "ok"),
+            '✗' => ("✗", "danger"),
+            '→' => ("→", "accent"),
+            '!' => ("!", "warn"),
+            _ => ((string?)null, (string?)null),
+        };
+        if (mark is null)
+            return (time, "·", rest, "muted"); // hub events: "[attach] ...", "[escalate] ..."
+
+        return (time, mark, rest[1..].TrimStart(), tone);
     }
 
     /// <summary>
@@ -251,312 +848,29 @@ public sealed class HubWindow : Window
     private static ScrollViewer? ScrollerOf(ListBox list) =>
         list.GetVisualDescendants().OfType<ScrollViewer>().FirstOrDefault();
 
-    // ---------------------------------------------------------------- remote panel
+    // ---------------------------------------------------------------- shared bits
 
-    /// <summary>
-    /// The remote-access panel: enable/disable, the bind address, and the credential list.
-    /// </summary>
-    /// <remarks>
-    /// One of three equivalent ways to issue a credential, alongside <c>hub_remote_issue</c>
-    /// and <c>keincheck-enroll</c>. They all carry the same authorization — runs as this user —
-    /// so none of them is privileged over the others; this one simply exists because clicking
-    /// is sometimes what you want.
-    /// </remarks>
-    internal static Window BuildRemoteWindow(Remote.RemoteAccess remote)
+    private static readonly IValueConverter IsZero = new FuncValueConverter<int, bool>(n => n == 0);
+    private static readonly IValueConverter IsPositive = new FuncValueConverter<int, bool>(n => n > 0);
+
+    /// <summary>An empty state: what is missing, and what makes it appear.</summary>
+    internal static Control EmptyState(string headline, string body)
     {
-        var window = new Window
+        var h = HubTheme.Text(headline, "section");
+        h.HorizontalAlignment = HorizontalAlignment.Center;
+        var b = HubTheme.Text(body, "meta");
+        b.TextWrapping = TextWrapping.Wrap;
+        b.TextAlignment = TextAlignment.Center;
+        b.MaxWidth = 360;
+        return new StackPanel
         {
-            Title = "Keincheck Hub — remote access",
-            Width = 660,
-            Height = 480,
-            Icon = LoadWindowIcon(),
-        };
-
-        var root = new Grid
-        {
-            Margin = new Thickness(12),
-            RowDefinitions = new RowDefinitions("Auto,Auto,Auto,Auto,*"),
-        };
-
-        var status = new TextBlock
-        {
-            FontWeight = FontWeight.SemiBold,
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 0, 0, 8),
-        };
-        var credentials = new ListBox { FontSize = 12 };
-
-        // Newly-issued bundles land here rather than on the clipboard: the operator can see
-        // exactly what they are about to hand over, and select it themselves.
-        var bundleBox = new TextBox
-        {
-            IsReadOnly = true,
-            AcceptsReturn = true,
-            TextWrapping = TextWrapping.Wrap,
-            FontFamily = new FontFamily("Consolas, Menlo, monospace"),
-            FontSize = 11,
-            Height = 72,
-            IsVisible = false,
-            Margin = new Thickness(0, 0, 0, 10),
-            PlaceholderText = "an issued credential appears here",
-        };
-
-        void Refresh()
-        {
-            var settings = remote.Store.Settings;
-            status.Text = remote.IsListening
-                ? $"Accepting remote clients on {remote.BoundEndpoint}."
-                : settings.Enabled
-                    ? "Remote access is enabled but the listener is not running."
-                    : "Remote access is OFF. No socket is open and no client can attach.";
-
-            credentials.ItemsSource = remote.Store.Issued()
-                .Select(c =>
-                {
-                    var state = c.Revoked ? "REVOKED" : c.IsUsable ? "valid" : "expired";
-                    var note = string.IsNullOrEmpty(c.Note) ? string.Empty : $"  — {c.Note}";
-                    return $"{c.Host,-20} {state,-8} until {c.NotAfter:yyyy-MM-dd}  [{c.Serial}] via {c.IssuedVia}{note}";
-                })
-                .ToList();
-        }
-
-        // --- explanation ----------------------------------------------------
-        var blurb = new TextBlock
-        {
-            TextWrapping = TextWrapping.Wrap,
-            Foreground = Brushes.Gray,
-            FontSize = 12,
-            Margin = new Thickness(0, 0, 0, 10),
-            Text =
-                "A remote client authenticates with a certificate issued here, and verifies this hub "
-                + "against the same authority. Opening the listener grants nothing on its own — a client "
-                + "also needs a credential. Remote clients start read-only and are never selected "
-                + "automatically. A leaked credential can be revoked below; it stops working on the "
-                + "client's next connection.",
-        };
-        Grid.SetRow(blurb, 0);
-        root.Children.Add(blurb);
-
-        Grid.SetRow(status, 1);
-        root.Children.Add(status);
-
-        // --- controls -------------------------------------------------------
-        var controls = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
-
-        var bindBox = new TextBox
-        {
-            Width = 130,
-            PlaceholderText = "127.0.0.1",
-            Text = remote.Store.Settings.BindAddress,
-            Margin = new Thickness(0, 0, 6, 6),
-        };
-        ToolTip.SetTip(bindBox,
-            "127.0.0.1 is reachable only through an SSH tunnel or another forwarder. "
-            + "A specific interface address or 0.0.0.0 exposes the port on the network, "
-            + "where the client certificate is the only barrier.");
-
-        var portBox = new TextBox
-        {
-            Width = 80,
-            PlaceholderText = "7423",
-            Text = remote.Store.Settings.Port.ToString(),
-            Margin = new Thickness(0, 0, 6, 6),
-        };
-
-        var enable = new Button { Content = "Enable", Margin = new Thickness(0, 0, 6, 6) };
-        enable.Click += async (_, _) =>
-        {
-            if (!System.Net.IPAddress.TryParse(bindBox.Text, out _))
-            {
-                status.Text = $"'{bindBox.Text}' is not a valid IP address.";
-                return;
-            }
-            if (!int.TryParse(portBox.Text, out var port) || port is <= 0 or > 65535)
-            {
-                status.Text = $"'{portBox.Text}' is not a valid port.";
-                return;
-            }
-
-            try
-            {
-                status.Text = await remote.EnableAsync(
-                    remote.Store.Settings with { BindAddress = bindBox.Text!, Port = port });
-            }
-            catch (Exception ex)
-            {
-                status.Text = $"Could not enable remote access: {ex.Message}";
-                return;
-            }
-            Refresh();
-        };
-        var disable = new Button { Content = "Disable", Margin = new Thickness(0, 0, 6, 6) };
-        disable.Click += async (_, _) => { await remote.DisableAsync(); Refresh(); };
-
-        var targetBox = new TextBox
-        {
-            Width = 160,
-            PlaceholderText = "machine label",
-            Margin = new Thickness(16, 0, 6, 6),
-        };
-        ToolTip.SetTip(targetBox,
-            "Becomes the '@host' in that client's id, e.g. myapp@MACHINENAME. "
-            + "Letters, digits, '.', '-' and '_' only.");
-
-        var issue = new Button { Content = "Issue credential", Margin = new Thickness(0, 0, 6, 6) };
-        issue.Click += (_, _) =>
-        {
-            try
-            {
-                var (bundle, record) = remote.Issue(targetBox.Text ?? string.Empty);
-                Refresh();
-                bundleBox.Text = bundle;
-                bundleBox.IsVisible = true;
-                status.Text =
-                    $"Issued a credential for '{record.Host}', valid until {record.NotAfter:yyyy-MM-dd}. "
-                    + "This is a SECRET — anything holding it can attach to this hub as that machine. "
-                    + "Set it as KEINCHECK_REMOTE on the target, or revoke it below if it leaks.";
-            }
-            catch (Exception ex)
-            {
-                bundleBox.IsVisible = false;
-                status.Text = ex.Message;
-            }
-        };
-
-        var revoke = new Button { Content = "Revoke selected", Margin = new Thickness(0, 0, 6, 6) };
-        revoke.Click += (_, _) =>
-        {
-            // The serial is the stable revocation key, rendered in [brackets] in the row.
-            if (credentials.SelectedItem is not string line)
-                return;
-            var open = line.IndexOf('[');
-            var close = line.IndexOf(']');
-            if (open < 0 || close <= open)
-                return;
-
-            var serial = line[(open + 1)..close];
-            status.Text = remote.Revoke(serial)
-                ? $"Revoked {serial}. It stops working on that client's next connection."
-                : $"{serial} is already revoked or unknown.";
-            Refresh();
-        };
-
-        foreach (var control in new Control[] { bindBox, portBox, enable, disable, targetBox, issue, revoke })
-            controls.Children.Add(control);
-        Grid.SetRow(controls, 2);
-        root.Children.Add(controls);
-
-        Grid.SetRow(bundleBox, 3);
-        root.Children.Add(bundleBox);
-
-        var listBorder = new Border
-        {
-            BorderBrush = new SolidColorBrush(Color.FromRgb(0x44, 0x44, 0x44)),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(4),
-            Child = credentials,
-        };
-        Grid.SetRow(listBorder, 4);
-        root.Children.Add(listBorder);
-
-        Refresh();
-        window.Content = root;
-        return window;
-    }
-
-    private Control BuildClientRow(ClientRow row)
-    {
-        var grid = new Grid
-        {
-            ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto,Auto,Auto,Auto"),
-            Margin = new Thickness(2, 4),
-        };
-
-        // name + status
-        var info = new StackPanel { Orientation = Orientation.Vertical, VerticalAlignment = VerticalAlignment.Center };
-        info.Children.Add(new TextBlock
-        {
-            FontWeight = FontWeight.SemiBold,
-            [!TextBlock.TextProperty] = new Binding(nameof(ClientRow.Display)),
-        });
-        info.Children.Add(new TextBlock
-        {
-            FontSize = 11,
-            Foreground = Brushes.Gray,
-            [!TextBlock.TextProperty] = new Binding(nameof(ClientRow.StatusLine)),
-        });
-        Grid.SetColumn(info, 0);
-        grid.Children.Add(info);
-
-        // make-active
-        var activate = new Button { Content = "Make active", Margin = new Thickness(4, 0, 0, 0) };
-        activate.Click += (_, _) => _vm.SelectActive(row.ClientId);
-        Grid.SetColumn(activate, 1);
-        grid.Children.Add(activate);
-
-        // Release the write-claim. Only one agent at a time may drive an app, and the claim
-        // is normally released when that agent disconnects — so this is the operator's way
-        // out of the one case that cannot resolve itself: an agent that died without its
-        // transport closing still holds the app until the idle timeout. Enabled only while
-        // somebody actually holds it, so the button never invites a no-op.
-        var release = new Button
-        {
-            Content = "Release",
-            Margin = new Thickness(4, 0, 0, 0),
-            [!Button.IsEnabledProperty] = new Binding(nameof(ClientRow.IsClaimed)) { Mode = BindingMode.OneWay },
-        };
-        ToolTip.SetTip(release,
-            "Free this app from the agent currently driving it, so another agent can take over. "
-            + "Use when an agent has gone away without releasing.");
-        release.Click += (_, _) => _vm.ReleaseClaim(row.ClientId);
-        Grid.SetColumn(release, 2);
-        grid.Children.Add(release);
-
-        // launch / restart -- disabled for a remote client, whose process is on another
-        // machine. The broker refuses these anyway; greying them out means the operator is
-        // never left wondering why a button did nothing.
-        var launch = new Button
-        {
-            Content = "Launch",
-            Margin = new Thickness(4, 0, 0, 0),
-            IsEnabled = row.CanLaunch,
-        };
-        if (!row.CanLaunch)
-            ToolTip.SetTip(launch, "This client is on another machine; the hub cannot start processes there.");
-        launch.Click += async (_, _) => await _vm.LaunchAsync(row.ClientId);
-        Grid.SetColumn(launch, 3);
-        grid.Children.Add(launch);
-
-        var restart = new Button
-        {
-            Content = "Restart",
-            Margin = new Thickness(4, 0, 0, 0),
-            IsEnabled = row.CanLaunch,
-        };
-        if (!row.CanLaunch)
-            ToolTip.SetTip(restart, "This client is on another machine; the hub cannot restart it.");
-        restart.Click += async (_, _) => await _vm.RestartAsync(row.ClientId);
-        Grid.SetColumn(restart, 4);
-        grid.Children.Add(restart);
-
-        // read-only toggle
-        var readOnly = new CheckBox
-        {
-            Content = "Read-only",
-            Margin = new Thickness(8, 0, 0, 0),
+            Spacing = HubTheme.S1,
+            Margin = new Thickness(HubTheme.S5),
+            HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
-            [!ToggleButton_IsCheckedProperty()] = new Binding(nameof(ClientRow.ReadOnly)) { Mode = BindingMode.OneWay },
+            IsHitTestVisible = false,
+            Children = { h, b },
         };
-        readOnly.IsCheckedChanged += (_, _) =>
-        {
-            var v = readOnly.IsChecked ?? false;
-            if (v != row.ReadOnly)
-                _vm.SetReadOnly(row.ClientId, v);
-        };
-        Grid.SetColumn(readOnly, 5);
-        grid.Children.Add(readOnly);
-
-        return grid;
     }
 
     private static Avalonia.AvaloniaProperty ToggleButton_IsCheckedProperty()

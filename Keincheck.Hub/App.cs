@@ -2,7 +2,6 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Platform;
-using Avalonia.Themes.Fluent;
 using Avalonia.Threading;
 
 namespace Keincheck.Hub;
@@ -29,7 +28,7 @@ public sealed class App : Application
 
     public override void Initialize()
     {
-        Styles.Add(new FluentTheme());
+        HubTheme.Apply(this);
     }
 
     public override void OnFrameworkInitializationCompleted()
@@ -41,6 +40,7 @@ public sealed class App : Application
 
             _vm = new HubViewModel(_broker, HubRuntime.Mcp);
             _window = new HubWindow(_vm);
+            _window.SetupAgentsRequested += SetupAgents;
             _window.Closing += (_, e) =>
             {
                 // With a tray to fall back to, hide instead of close so the daemon keeps
