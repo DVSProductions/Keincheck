@@ -35,6 +35,13 @@
       naming the workload to install, and `dotnet workload restore` can find it.
     -->
     <WasmGenerateAppBundle>true</WasmGenerateAppBundle>
+    <!--
+      A browser app always carries its own runtime, but SDK 11 no longer infers that here (it
+      would only via PublishTrimmed, which is off below). Framework-dependent, the SDK resolves
+      no runtime pack, and the WebAssembly targets fail in their nested publish with
+      "$(MicrosoftNetCoreAppRuntimePackDir)='', and cannot find ResolvedRuntimePack".
+    -->
+    <SelfContained>true</SelfContained>
     <OutputType>Exe</OutputType>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
