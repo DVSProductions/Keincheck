@@ -107,6 +107,12 @@ public sealed class ClientRow : INotifyPropertyChanged
     public event PropertyChangedEventHandler? PropertyChanged;
 }
 
+/// <summary>One connected agent and what it is driving, for the window's agent strip.</summary>
+/// <param name="Agent">The agent's session label (e.g. <c>claude-code-1</c>).</param>
+/// <param name="ClientId">The client it drives, or null when it has none selected.</param>
+/// <param name="Target">That client's display name, or null when it has none selected.</param>
+public sealed record AgentLink(string Agent, string? ClientId, string? Target);
+
 /// <summary>
 /// The tray window's view-model. Mirrors the broker's registry + audit log into
 /// observable collections, marshaling every broker event onto the UI thread. Exposes
@@ -159,6 +165,13 @@ public sealed class HubViewModel : INotifyPropertyChanged, IDisposable
         get => _drivingText ?? "No AI agent connected.";
         private set { _drivingText = value; Raise(nameof(DrivingText)); }
     }
+
+    /// <summary>
+    /// The same information as <see cref="DrivingText"/>, one entry per connected agent, so the
+    /// window can draw each agent-to-app link rather than print a paragraph. Empty when no agent
+    /// is connected (the window then shows <see cref="DrivingText"/> as its empty state).
+    /// </summary>
+    public ObservableCollection<AgentLink> Agents { get; } = new();
 
     /// <summary>
     /// Points every connected agent at <paramref name="clientId"/>. A deliberate operator
@@ -245,11 +258,19 @@ public sealed class HubViewModel : INotifyPropertyChanged, IDisposable
             row.ClaimedBy = byClient.GetValueOrDefault(row.ClientId);
     }
 
-    private void UpdateDriving()
+    private void UpdateDriving() => ApplySessions(_mcp?.SessionSnapshots());
+
+    /// <summary>
+    /// Rebuilds the banner from a session snapshot: <see cref="DrivingText"/> and, line for
+    /// line, <see cref="Agents"/>. Null means no MCP server is wired in.
+    /// </summary>
+    /// <remarks>Internal so the window can be rendered and tested without live agents.</remarks>
+    internal void ApplySessions(IReadOnlyList<HubSessionInfo>? sessions)
     {
+        Agents.Clear();
+
         // No MCP server wired in (the designer/previewer path): fall back to the hub-wide
         // default, which is all that host knows about.
-        var sessions = _mcp?.SessionSnapshots();
         if (sessions is null)
         {
             var fallbackId = _broker.DefaultClientId;
@@ -265,18 +286,17 @@ public sealed class HubViewModel : INotifyPropertyChanged, IDisposable
             return;
         }
 
-        var lines = sessions
-            .OrderBy(s => s.ConnectedUtc)
-            .Select(s =>
-            {
-                var label = s.Label.Length > 0 ? s.Label : "connecting…";
-                if (s.ActiveClientId is not { } id)
-                    return $"{label} → (no client selected)";
-                var name = Clients.FirstOrDefault(c => c.ClientId == id)?.Display ?? id;
-                return $"{label} → {name}";
-            });
+        foreach (var s in sessions.OrderBy(s => s.ConnectedUtc))
+        {
+            var label = s.Label.Length > 0 ? s.Label : "connecting…";
+            var target = s.ActiveClientId is { } id
+                ? Clients.FirstOrDefault(c => c.ClientId == id)?.Display ?? id
+                : null;
+            Agents.Add(new AgentLink(label, s.ActiveClientId, target));
+        }
 
-        DrivingText = string.Join(Environment.NewLine, lines);
+        DrivingText = string.Join(Environment.NewLine, Agents.Select(a =>
+            a.Target is null ? $"{a.Agent} → (no client selected)" : $"{a.Agent} → {a.Target}"));
     }
 
     private void Note(string line) => OnUi(() =>
