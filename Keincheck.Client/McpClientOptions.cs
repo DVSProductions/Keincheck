@@ -16,10 +16,16 @@ public sealed class McpClientOptions
     public string? DisplayName { get; set; }
 
     /// <summary>
-    /// When true the client advertises itself as read-only and refuses mutating tool
-    /// invocations locally even if the hub forwards one. The hub also owns a
-    /// per-app read-only toggle; either being set makes the app read-only.
+    /// When true the app refuses, locally, every tool call it cannot prove is side-effect-free:
+    /// the mutating tools and any tool it does not recognise answer with an error instead of
+    /// running. Reads keep working.
     /// </summary>
+    /// <remarks>
+    /// This is enforced inside the app only; the hub is never told. The app still registers as
+    /// writable, the hub still lists its mutating tools and forwards calls to them, and the
+    /// refusal comes back as the tool's error. The hub has its own per-app read-only toggle,
+    /// which refuses mutating calls before they are forwarded; either one being on blocks writes.
+    /// </remarks>
     public bool ReadOnly { get; set; }
 
     /// <summary>The pipe to reach the hub on. Defaults to <c>PipeNames.ControlPipe</c>.</summary>

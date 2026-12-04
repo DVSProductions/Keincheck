@@ -16,9 +16,9 @@ namespace Keincheck.E2E;
 /// one: killing the rig's hub mid-assembly would fail every later fact and the rig's own
 /// liveness verdict. The workflow therefore runs this as a separate <c>dotnet test</c>
 /// invocation after the main suite.</para>
-/// <para>What it covers that nothing else can: <c>EnsureHubRunningAsync</c>'s mutex probe,
-/// <c>ResolveHubExe</c>'s co-located branch (marked <c>TODO(velopack)</c> in the source and
-/// never otherwise exercised), the detached <c>LaunchHub</c>, and the
+/// <para>What it covers that nothing else can: <c>ConnectToHubAsync</c>'s mutex probe,
+/// <c>ResolveHubExe</c>'s co-located branch (never otherwise exercised), the detached
+/// <c>LaunchHub</c>, and the
 /// <c>PipeTransport.ConnectAsync</c> backoff that covers the gap between "process up" and
 /// "pipe listening".</para>
 /// </remarks>

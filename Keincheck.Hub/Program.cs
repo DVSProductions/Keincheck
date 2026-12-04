@@ -56,6 +56,16 @@ public static class Program
         }
         using var _ = mutex;
 
+        // A Linux AppImage runs from a mount that vanishes when the hub exits, so anything that
+        // must find the shim later gets a persistent copy instead (see HubInstallLocation).
+        // Refreshed on every start so it follows updates; also repairs AI-client entries that an
+        // earlier hub pointed into its own long-gone mount. A no-op everywhere else.
+        if (HubInstallLocation.EnsureStableShim(Log) is { } stableShim)
+        {
+            foreach (var repaired in AgentMcpSetup.RepairAppImageMountEntries(stableShim))
+                Log($"{repaired.Message} ({repaired.Path})");
+        }
+
         // Best-effort: register to start at login so the hub is up when the AI connects —
         // unless the user opted out, in which case remove any registration an older version
         // left behind. Opting out breaks nothing: keincheck-connect launches the hub on
@@ -123,6 +133,8 @@ public static class Program
             broker.DisposeAsync().AsTask().GetAwaiter().GetResult();
         }
     }
+
+    private static void Log(string message) => Console.Error.WriteLine($"[keincheck-hub] {message}");
 
     /// <summary>True when static tooling mode was requested via CLI flag or environment.</summary>
     private static bool StaticToolingRequested(string[] args)

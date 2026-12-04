@@ -277,9 +277,9 @@ jobs:
           | Platform | Asset |
           |---|---|
           | Windows | `Keincheck.Hub-win-Setup.exe` |
-          | Linux (x64) | `Keincheck.Hub-linux-*.AppImage` — `chmod +x` it and run |
-          | macOS (Apple Silicon) | `Keincheck.Hub-osx-arm64-*` |
-          | macOS (Intel) | `Keincheck.Hub-osx-x64-*` |
+          | Linux (x64) | `Keincheck.Hub.AppImage` — keep it somewhere permanent, `chmod +x` it and run it |
+          | macOS (Apple Silicon) | `Keincheck.Hub-osx-arm64-Setup.pkg`, or `Keincheck.Hub-osx-arm64-Portable.zip` |
+          | macOS (Intel) | `Keincheck.Hub-osx-x64-Setup.pkg`, or `Keincheck.Hub-osx-x64-Portable.zip` |
 
           The macOS builds are ad-hoc signed but **not notarized**. macOS will refuse the first
           launch with "cannot be opened because Apple cannot check it for malicious software";

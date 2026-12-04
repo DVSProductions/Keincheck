@@ -4,7 +4,7 @@ namespace Keincheck.Core;
 
 /// <summary>
 /// The framework-agnostic seam between the MCP tool set and the live UI toolkit.
-/// Every primitive the 22 tools need — enumerating top-levels, walking the
+/// Every primitive the 27 tools need — enumerating top-levels, walking the
 /// logical/visual tree, reading/writing properties, rendering to PNG,
 /// UI-Automation invocation, synthetic pointer/key input, hit-testing, focus, and
 /// recent binding errors — is expressed here so the tools never call any toolkit

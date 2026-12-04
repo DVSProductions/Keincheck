@@ -22,7 +22,7 @@
     IUiAdapter / IUiDispatcher over WPF (visual/logical tree, DependencyProperty,
     UI Automation peers, Win32 synthetic input, RenderTargetBitmap + GDI-fallback
     screenshots) and wires the broker client through Keincheck.Client's
-    framework-free BrokerClientHost. Full 22-tool parity with the Avalonia adapter.
+    framework-free BrokerClientHost. Full 27-tool parity with the Avalonia adapter.
   -->
   <ItemGroup>
     <ProjectReference Include="..\Keincheck.Core\Keincheck.Core.csproj" />

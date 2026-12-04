@@ -84,8 +84,12 @@
     <PropertyGroup Condition="'$(_KcWsPath)' == '' and '$(KeincheckWebSocketEnroll)' == 'true'">
       <_KcWsHubExe Condition="'$(KeincheckHubExe)' != ''">$(KeincheckHubExe)</_KcWsHubExe>
       <_KcWsHubExe Condition="'$(_KcWsHubExe)' == '' and '$(KEINCHECK_HUB_EXE)' != ''">$(KEINCHECK_HUB_EXE)</_KcWsHubExe>
+      <!-- Default install locations. Linux: the link to the AppImage the hub keeps in its data directory (HubInstallLocation). -->
       <_KcWsHubExe Condition="'$(_KcWsHubExe)' == '' and '$(OS)' == 'Windows_NT'">$(LOCALAPPDATA)\Keincheck.Hub\current\Keincheck.Hub.exe</_KcWsHubExe>
-      <_KcWsHubExe Condition="'$(_KcWsHubExe)' == ''">$(HOME)/.local/share/Keincheck.Hub/current/Keincheck.Hub</_KcWsHubExe>
+      <_KcWsHubExe Condition="'$(_KcWsHubExe)' == '' and $([MSBuild]::IsOSPlatform('OSX')) and Exists('$(HOME)/Applications/Keincheck Hub.app')">$(HOME)/Applications/Keincheck Hub.app/Contents/MacOS/Keincheck.Hub</_KcWsHubExe>
+      <_KcWsHubExe Condition="'$(_KcWsHubExe)' == '' and $([MSBuild]::IsOSPlatform('OSX'))">/Applications/Keincheck Hub.app/Contents/MacOS/Keincheck.Hub</_KcWsHubExe>
+      <_KcWsHubExe Condition="'$(_KcWsHubExe)' == '' and '$(XDG_DATA_HOME)' != ''">$(XDG_DATA_HOME)/Keincheck/bin/Keincheck.Hub</_KcWsHubExe>
+      <_KcWsHubExe Condition="'$(_KcWsHubExe)' == ''">$(HOME)/.local/share/Keincheck/bin/Keincheck.Hub</_KcWsHubExe>
 
       <!--
         Declares "this is a web-app build" to the hub, which switches the endpoint on itself

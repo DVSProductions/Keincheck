@@ -165,8 +165,11 @@ public static class AgentMcpSetup
     /// point at <paramref name="connectExe"/>. Safe: a malformed existing file is left untouched.
     /// </summary>
     public static SetupResult Configure(AgentTarget target, string connectExe)
+        => ConfigureAt(TargetPath(target), target, connectExe);
+
+    /// <summary><see cref="Configure"/> against an explicit config file, so tests never touch a real one.</summary>
+    internal static SetupResult ConfigureAt(string path, AgentTarget target, string connectExe)
     {
-        var path = TargetPath(target);
         try
         {
             var existing = File.Exists(path) ? File.ReadAllText(path) : null;
@@ -196,8 +199,7 @@ public static class AgentMcpSetup
             if (!File.Exists(path))
                 return false;
 
-            var server = (JsonNode.Parse(File.ReadAllText(path)) as JsonObject)?["mcpServers"] as JsonObject;
-            var command = (server?[ServerName] as JsonObject)?["command"]?.GetValue<string>();
+            var command = ReadCommand(File.ReadAllText(path));
             return command is not null && string.Equals(command, connectExe, StringComparison.OrdinalIgnoreCase);
         }
         catch
@@ -206,10 +208,74 @@ public static class AgentMcpSetup
         }
     }
 
+    /// <summary>The <c>command</c> of the <c>keincheck-hub</c> entry in a config's JSON, or <c>null</c>.</summary>
+    private static string? ReadCommand(string json)
+    {
+        var servers = (JsonNode.Parse(json) as JsonObject)?["mcpServers"] as JsonObject;
+        return (servers?[ServerName] as JsonObject)?["command"] is JsonValue value
+               && value.TryGetValue<string>(out var command)
+            ? command
+            : null;
+    }
+
+    // ------------------------------------------------------------- repair
+
+    /// <summary>
+    /// Re-points every client's <c>keincheck-hub</c> entry that names a shim inside an AppImage
+    /// mount at <paramref name="connectExe"/>, and returns what was rewritten. Never throws.
+    /// </summary>
+    /// <remarks>
+    /// The Linux hub up to 0.13.0 wrote the shim's path inside its AppImage's mount
+    /// (<c>/tmp/.mount_XXXXXX/...</c>). That directory is gone as soon as that hub exits, and
+    /// every later launch mounts somewhere else, so such an entry can never start anything
+    /// again. Only that shape is touched: an entry pointing anywhere else is the user's choice.
+    /// </remarks>
+    public static IReadOnlyList<SetupResult> RepairAppImageMountEntries(string connectExe)
+    {
+        var repaired = new List<SetupResult>();
+        foreach (var target in Enum.GetValues<AgentTarget>())
+        {
+            try
+            {
+                if (RepairAppImageMountEntryAt(TargetPath(target), target, connectExe) is { } result)
+                    repaired.Add(result);
+            }
+            catch
+            {
+                // One unreadable client config must not stop the others being repaired.
+            }
+        }
+        return repaired;
+    }
+
+    /// <summary>
+    /// <see cref="RepairAppImageMountEntries"/> for one config file. Returns <c>null</c> when the
+    /// file has no entry that needs it.
+    /// </summary>
+    internal static SetupResult? RepairAppImageMountEntryAt(string path, AgentTarget target, string connectExe)
+    {
+        if (!File.Exists(path))
+            return null;
+
+        var command = ReadCommand(File.ReadAllText(path));
+        return command is not null && IsInsideAppImageMount(command)
+            ? ConfigureAt(path, target, connectExe)
+            : null;
+    }
+
+    /// <summary>
+    /// True when <paramref name="command"/> lies inside an AppImage runtime's mount point, which
+    /// the runtime names <c>.mount_</c> plus a random suffix under the temp directory.
+    /// </summary>
+    internal static bool IsInsideAppImageMount(string command)
+        => command.Split('/').Any(segment => segment.StartsWith(".mount_", StringComparison.Ordinal));
+
     // ------------------------------------------------------------- shim discovery
 
     /// <summary>
-    /// Locates <c>keincheck-connect.exe</c>: the <c>KEINCHECK_CONNECT_EXE</c> override, then a copy
+    /// Locates the <c>keincheck-connect</c> path to write into an AI client's config: the
+    /// <c>KEINCHECK_CONNECT_EXE</c> override; for a hub running from a Linux AppImage, the
+    /// persistent copy <see cref="HubInstallLocation.EnsureStableShim"/> keeps; otherwise the copy
     /// co-located with the hub (the Velopack install layout), then the sibling
     /// <c>Keincheck.Connect</c> build output (dev). Returns <c>null</c> when none is found.
     /// </summary>
@@ -218,6 +284,12 @@ public static class AgentMcpSetup
         var fromEnv = Environment.GetEnvironmentVariable("KEINCHECK_CONNECT_EXE");
         if (!string.IsNullOrWhiteSpace(fromEnv) && File.Exists(fromEnv))
             return fromEnv;
+
+        // An AppImage hub's own directory is a mount that disappears when the hub exits, so the
+        // co-located shim would work only while the hub runs: the one time the AI client never
+        // needs to start it. Hand out the persistent copy, or nothing.
+        if (HubInstallLocation.AppImagePath() is not null)
+            return HubInstallLocation.EnsureStableShim();
 
         var baseDir = AppContext.BaseDirectory;
         var coLocated = ProbeConnect(baseDir);
