@@ -1,0 +1,69 @@
+name: Release dry run (temporary)
+
+# TEMPORARY: removed before merge. Runs the Linux and macOS legs of release.yml, which have
+# never run against a real tag, up to and including vpk pack, and uploads nothing.
+on:
+  pull_request:
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev
+      - run: dotnet tool install -g vpk
+      - run: >
+          dotnet publish Keincheck.Hub/Keincheck.Hub.csproj
+          -c Release -r linux-x64 --self-contained true -p:PublishReadyToRun=true
+          -p:Version=0.13.0 -o publish
+      - run: |
+          dotnet publish Keincheck.Connect/Keincheck.Connect.csproj -c Release -r linux-x64 -o publish-shim
+          cp publish-shim/keincheck-connect publish/
+          chmod +x publish/keincheck-connect publish/Keincheck.Hub
+      - run: >
+          vpk pack --channel linux -u Keincheck.Hub -v 0.13.0
+          -p publish -e Keincheck.Hub
+          --icon assets/icon.png
+          --packTitle "Keincheck Hub" --packAuthors "Valentino Saitz"
+      - run: ls -la Releases
+
+  macos:
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        rid: [osx-arm64, osx-x64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - run: dotnet tool install -g vpk
+      - run: |
+          mkdir -p icon.iconset
+          for size in 16 32 128 256 512; do
+            sips -z $size $size assets/icon.png --out "icon.iconset/icon_${size}x${size}.png"
+            sips -z $((size * 2)) $((size * 2)) assets/icon.png --out "icon.iconset/icon_${size}x${size}@2x.png"
+          done
+          iconutil -c icns icon.iconset -o icon.icns
+      - run: >
+          dotnet publish Keincheck.Hub/Keincheck.Hub.csproj
+          -c Release -r ${{ matrix.rid }} --self-contained true -p:PublishReadyToRun=true
+          -p:Version=0.13.0 -o publish
+      - run: |
+          dotnet publish Keincheck.Connect/Keincheck.Connect.csproj -c Release -r ${{ matrix.rid }} -o publish-shim
+          cp publish-shim/keincheck-connect publish/
+          chmod +x publish/keincheck-connect publish/Keincheck.Hub
+      - run: >
+          vpk pack --channel ${{ matrix.rid }} -u Keincheck.Hub -v 0.13.0
+          -p publish -e Keincheck.Hub
+          --icon icon.icns
+          --packTitle "Keincheck Hub" --packAuthors "Valentino Saitz"
+      - run: ls -la Releases
