@@ -4,16 +4,21 @@ A browser-hosted Avalonia app that attaches to the hub over the WebSocket transp
 to prove the one thing unit tests and `curl` cannot: that a **real browser** attaches, and that
 an AI can then drive what it is showing.
 
-It is deliberately **not** in `Keincheck.sln` — the browser target framework needs the
-`wasm-tools` workload, which is not part of a default SDK install, so including it would break
+It is deliberately **not** in `Keincheck.sln` — the browser target framework needs a
+WebAssembly workload, which is not part of a default SDK install, so including it would break
 `dotnet build` for anyone who has not installed it, including CI.
 
 ## Running it
 
 ```sh
-dotnet workload install wasm-tools          # once; needs elevation on Windows
+dotnet workload restore samples/Keincheck.Browser.Demo/Keincheck.Browser.Demo.csproj   # once; needs elevation on Windows
 dotnet run --project samples/Keincheck.Browser.Demo
 ```
+
+Restore rather than `dotnet workload install wasm-tools`: the workload a `net10.0` browser app
+needs depends on your SDK. On SDK 10 it is `wasm-tools`; on SDK 11 that name covers `net11.0`
+only, and this project needs `wasm-tools-net10`. Restore asks the project, so it is right on
+either.
 
 Then open <http://localhost:5000>. The port matters: the build declares
 `KeincheckWebSocketOrigin=http://localhost:5000`, the hub allowlists that exact origin, and a

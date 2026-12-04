@@ -35,7 +35,7 @@ public sealed class E2EFactAttribute : FactAttribute, ITraitAttribute
 /// configured, so the browser leg is opt-in on top of an already opt-in suite.
 /// </summary>
 /// <remarks>
-/// Building the bundle needs the wasm-tools workload, which is not in a default SDK install.
+/// Building the bundle needs a WebAssembly workload, which is not in a default SDK install.
 /// A developer running the E2E suite without it should see these skipped with a reason, not
 /// fail on a missing directory.
 /// </remarks>
@@ -48,8 +48,8 @@ public sealed class BrowserE2EFactAttribute : FactAttribute, ITraitAttribute
             Skip = E2EEnvironment.DisabledReason;
         else if (E2EEnvironment.BrowserBundle is null)
             Skip = $"Browser E2E disabled. Set {E2EEnvironment.BrowserBundleVar} to a published "
-                   + "AppBundle (dotnet publish samples/Keincheck.Browser.Demo, needs the "
-                   + "wasm-tools workload).";
+                   + "AppBundle (dotnet publish samples/Keincheck.Browser.Demo, after "
+                   + "dotnet workload restore on that project).";
     }
 }
 
@@ -91,7 +91,7 @@ public static class E2EEnvironment
     /// </summary>
     /// <remarks>
     /// The bundle is built by the workflow rather than by the test. Building wasm in-test would
-    /// require the wasm-tools workload at test time and would report a build failure as a test
+    /// require a WebAssembly workload at test time and would report a build failure as a test
     /// failure, which is the wrong place to look.
     /// </remarks>
     public const string BrowserBundleVar = "KEINCHECK_E2E_BROWSER_BUNDLE";
