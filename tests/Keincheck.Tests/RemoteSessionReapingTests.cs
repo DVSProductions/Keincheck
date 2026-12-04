@@ -86,7 +86,13 @@ public sealed class RemoteSessionReapingTests
         // The deadline covers the unregistered phase only. Once a client is in the registry the
         // watchdog owns liveness, so a long-lived session must not be killed at the deadline —
         // which is what would happen if the receive loop kept reading against that token.
-        await using var broker = NewBroker();
+        //
+        // This test needs the Register to ARRIVE inside the window, so it gets a wider one than
+        // the class default. At 400 ms a cold, loaded CI runner (first serialisation of the
+        // frame, JIT, parallel test classes) occasionally took longer, the hub correctly dropped
+        // the session, and the test failed waiting for a ClientConnected that never came.
+        var window = TimeSpan.FromSeconds(2);
+        await using var broker = NewBroker(window);
         var connected = new TaskCompletionSource<ClientInfo>(TaskCreationOptions.RunContinuationsAsynchronously);
         broker.ClientConnected += (_, i) => connected.TrySetResult(i);
 
@@ -101,8 +107,9 @@ public sealed class RemoteSessionReapingTests
         });
         await connected.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
-        // Outlive the deadline by a comfortable margin, then prove the session still works.
-        await Task.Delay(Deadline + Deadline + TimeSpan.FromMilliseconds(300));
+        // Outlive the deadline (measured from accept, so it is already partly spent) by a
+        // comfortable margin, then prove the session still works.
+        await Task.Delay(window + TimeSpan.FromMilliseconds(500));
 
         Assert.False(serve.IsCompleted, "the registration deadline was still armed after Register.");
         Assert.Single(broker.ListClients());
