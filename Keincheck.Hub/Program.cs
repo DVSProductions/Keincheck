@@ -19,6 +19,9 @@ public static class Program
         // and the app exits cleanly during those transient runs.
         VelopackApp.Build().Run();
 
+        if (args.Contains(TempPathDiagnostics.Verb, StringComparer.Ordinal))
+            return TempPathDiagnostics.Run();
+
         // Credential issuance is a one-shot command, not a hub run. It is handled BEFORE the
         // single-instance election so it works while a hub is already up -- which is the
         // normal case on a developer machine, and the case a build step hits.
