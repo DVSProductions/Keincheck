@@ -24,7 +24,7 @@
 > **Verified.** Unit and integration coverage runs on every push (`ci.yml`). An opt-in
 > end-to-end suite (`e2e.yml`) installs the hub from a real Velopack installer and drives the
 > remote leg through the shipped binary: enable, issue, attach a demo via the real
-> `UseMcpClient` + `RemoteChannelConnector.FromEnvironment()` stack over a real TCP socket,
+> `UseMcpClient` + `RemoteChannelConnector.FromCredential()` stack over a real TCP socket,
 > prove the guards hold, then revoke and disable. It also packs `Keincheck.Remote` and restores
 > it into a consumer project, asserting the MSBuild targets travelled inside the package.
 >

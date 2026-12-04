@@ -27,11 +27,12 @@ internal static class Program
                 o.AppId = "demo";
                 o.Log = message => Console.Error.WriteLine($"[keincheck] {message}");
 
-                // Optionally attach to a hub on ANOTHER machine. FromEnvironment reads
-                // KEINCHECK_REMOTE_FILE / KEINCHECK_REMOTE and returns null when neither is
-                // set, so the same build still uses the local pipe on a developer's desk --
-                // which is what makes this safe to leave in a sample. An app that never
-                // references Keincheck.Remote cannot be reached remotely at all.
-                o.Connector = RemoteChannelConnector.FromEnvironment();
+                // Optionally attach to a hub on ANOTHER machine. FromCredential reads
+                // KEINCHECK_REMOTE_FILE / KEINCHECK_REMOTE, else a credential the build
+                // embedded (KeincheckRemoteEnroll), and returns null when there is neither, so
+                // the same build still uses the local pipe on a developer's desk -- which is
+                // what makes this safe to leave in a sample. An app that never references
+                // Keincheck.Remote cannot be reached remotely at all.
+                o.Connector = RemoteChannelConnector.FromCredential();
             });
 }

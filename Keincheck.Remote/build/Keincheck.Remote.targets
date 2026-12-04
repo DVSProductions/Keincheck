@@ -108,8 +108,9 @@
 
   <!--
     Embed whichever credential was resolved. The app reads it back with
-    RemoteCredential.Parse over the "Keincheck.Remote.Credential" manifest resource. Set
-    KeincheckRemoteEmbedCredential=false to resolve one without embedding it, if you would
+    RemoteChannelConnector.FromCredential(); the LogicalName must equal
+    RemoteCredential.ResourceName, which Keincheck.Remote.Tests checks by building through this
+    file. Set KeincheckRemoteEmbedCredential=false to resolve one without embedding it, if you would
     rather deploy it beside the app.
   -->
   <Target Name="KeincheckEmbedRemoteCredential"

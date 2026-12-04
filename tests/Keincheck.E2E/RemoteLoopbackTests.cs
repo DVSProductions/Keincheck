@@ -17,7 +17,7 @@ namespace Keincheck.E2E;
 /// disposable runner and rude on a developer's machine.</para>
 /// <para><c>RemoteEndToEndTests</c> already covers this in-process. What is new here is that
 /// it runs through the shipped hub binary, the real <c>UseMcpClient</c> +
-/// <c>RemoteChannelConnector.FromEnvironment()</c> client stack, and a real TCP socket —
+/// <c>RemoteChannelConnector.FromCredential()</c> client stack, and a real TCP socket —
 /// the combination that until now had only ever been exercised by hand against a second
 /// physical machine.</para>
 /// </remarks>
@@ -77,7 +77,7 @@ public sealed class RemoteLoopbackTests(HubRig rig, ITestOutputHelper output)
 
             // ---- attach ----------------------------------------------------
             // The SAME demo binary, dialling in over TCP instead of the pipe purely because
-            // KEINCHECK_REMOTE_FILE is set — RemoteChannelConnector.FromEnvironment returns
+            // KEINCHECK_REMOTE_FILE is set — RemoteChannelConnector.FromCredential returns
             // null without it, which is what makes shipping this in a sample safe.
             remoteDemo = rig.Track(ManagedProcess.Start(
                 "demo-remote",

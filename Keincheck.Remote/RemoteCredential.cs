@@ -12,8 +12,9 @@ namespace Keincheck.Remote;
 /// </summary>
 /// <remarks>
 /// <para>
-/// One string, because a credential has to survive being pasted into a C# constant, dropped in
-/// a file, or set as an environment variable — the three ways it actually reaches an app.
+/// One string, because a credential has to survive being pasted into a C# constant, embedded
+/// by the build (<see cref="FromAssembly"/>), dropped in a file, or set as an environment
+/// variable — the ways it actually reaches an app.
 /// </para>
 /// <para>
 /// <b>Treat a bundle as a secret.</b> It carries a private key; whoever holds it can attach to
@@ -38,6 +39,17 @@ public sealed class RemoteCredential : IDisposable
 
     /// <summary>Environment variable holding the path to a file containing a bundle.</summary>
     public const string FileEnvironmentVariable = "KEINCHECK_REMOTE_FILE";
+
+    /// <summary>
+    /// The manifest resource name <c>Keincheck.Remote.targets</c> embeds a build-time credential
+    /// under, and <see cref="FromAssembly"/> reads it back from.
+    /// </summary>
+    /// <remarks>
+    /// Spelled out twice, here and as the <c>LogicalName</c> in the targets file, because MSBuild
+    /// cannot read a C# constant. A unit test builds an assembly through those targets and reads
+    /// the resource back by this name, so the two cannot drift apart unnoticed.
+    /// </remarks>
+    public const string ResourceName = "Keincheck.Remote.Credential";
 
     private int _disposed;
 
@@ -195,6 +207,59 @@ public sealed class RemoteCredential : IDisposable
 
         var inline = Environment.GetEnvironmentVariable(BundleEnvironmentVariable);
         return string.IsNullOrWhiteSpace(inline) ? null : Parse(inline);
+    }
+
+    /// <summary>
+    /// Reads the credential the build embedded in <paramref name="assembly"/> as the
+    /// <see cref="ResourceName"/> resource, or returns <c>null</c> when it has none.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A missing resource is the ordinary case for an app that was not built with enrollment on,
+    /// so it is not an error. A resource that is present but unusable is, because the build was
+    /// asked to make this app remotely debuggable and quietly treating it as "no credential" would
+    /// leave the app attaching to the local hub instead.
+    /// </para>
+    /// <para>
+    /// Every call loads the certificates again, and on Windows each load occupies a key container
+    /// until the credential is disposed (see the type remarks). Call it once and keep the result,
+    /// or hand it to a <see cref="RemoteChannelConnector"/>, which disposes it.
+    /// </para>
+    /// <para>
+    /// <b>The resource is not protected.</b> Anyone holding the binary can read it and attach to
+    /// the issuing hub as this credential's host; see
+    /// <see cref="RemoteChannelConnector.FromCredential"/> for what that gives them.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="FormatException">
+    /// The resource exists but is not a usable credential. The message names the assembly.
+    /// </exception>
+    public static RemoteCredential? FromAssembly(System.Reflection.Assembly assembly)
+    {
+        ArgumentNullException.ThrowIfNull(assembly);
+
+        string text;
+        using (var stream = assembly.GetManifestResourceStream(ResourceName))
+        {
+            if (stream is null)
+                return null;
+            using var reader = new StreamReader(stream, Encoding.UTF8);
+            text = reader.ReadToEnd();
+        }
+
+        try
+        {
+            return Parse(text);
+        }
+        catch (FormatException ex)
+        {
+            throw new FormatException(
+                $"The remote credential embedded in '{assembly.GetName().Name}' (resource " +
+                $"'{ResourceName}') is unusable: {ex.Message} Rebuild the app to embed a new one, " +
+                $"or supply one in {FileEnvironmentVariable}, which " +
+                $"{nameof(RemoteChannelConnector)}.{nameof(RemoteChannelConnector.FromCredential)} " +
+                "prefers over an embedded one.", ex);
+        }
     }
 
     /// <inheritdoc/>

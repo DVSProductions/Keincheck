@@ -24,4 +24,20 @@
     <ProjectReference Include="..\..\Keincheck.Remote\Keincheck.Remote.csproj" />
   </ItemGroup>
 
+  <!--
+    This assembly is built through the shipped Keincheck.Remote.targets the way an enrolled
+    consumer build is, by the supplied-file route, which contacts no hub. The file is
+    deliberately NOT a credential (a real one would expire, and would be a private key in the
+    repository); what EmbeddedCredentialTests needs is the resource the targets produce, read
+    back under RemoteCredential.ResourceName. If the two names ever disagree, those tests fail.
+
+    build* matches build/ and buildTransitive/, so moving the targets between the two does not
+    silently stop this import. A wildcard that matches nothing imports nothing without error,
+    which the tests also catch: they assert the resource is present.
+  -->
+  <PropertyGroup>
+    <KeincheckRemoteCredentialFile>$(MSBuildThisFileDirectory)Fixtures/embedded-credential.txt</KeincheckRemoteCredentialFile>
+  </PropertyGroup>
+  <Import Project="$(MSBuildThisFileDirectory)../../Keincheck.Remote/build*/Keincheck.Remote.targets" />
+
 </Project>
