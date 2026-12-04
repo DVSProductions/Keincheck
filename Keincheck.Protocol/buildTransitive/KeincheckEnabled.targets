@@ -4,10 +4,14 @@
     The KeincheckEnabled switch: keeps Keincheck out of the builds you ship.
 
     Keincheck hands control of an app's UI to whatever can reach it, so most apps want it in
-    development builds only. KeincheckEnabled.props defaults the switch to on for Debug and off for
-    everything else; this file acts on it. It ships in Keincheck.Protocol, under buildTransitive,
-    because every Keincheck package depends on Keincheck.Protocol: whichever one an app references,
-    and whether directly or through one of its own projects, this file comes with it.
+    development builds only. The switch is on for the Debug configuration and off for every other
+    one, custom configurations included. A project overrides it like any property: set
+    <KeincheckEnabled>true</KeincheckEnabled> (or false) in the project file or a
+    Directory.Build.props, or pass -p:KeincheckEnabled=true|false.
+
+    It ships in Keincheck.Protocol, under buildTransitive, because every Keincheck package depends
+    on Keincheck.Protocol: whichever one an app references, and whether directly or through one of
+    its own projects, this file comes with it.
 
     ON
       - Defines the KEINCHECK compilation symbol. Put the Keincheck wiring, and its `using`, inside
@@ -48,6 +52,20 @@
     no Keincheck package was restored, must drop it: it runs before the removal below and fails a
     build that was going to come out clean.
   -->
+
+  <!-- ===== The default ==================================================================== -->
+
+  <!--
+    Decided here, after the project file, and not in a .props file before it. A .props file from a
+    package is imported before the SDK defaults Configuration to Debug, so a plain `dotnet build` or
+    `dotnet run`, which passes no configuration, saw an empty one there and turned Keincheck off in
+    a Debug build. Whatever the project file or the command line set is kept; the default itself is
+    therefore not visible to the project file, only to targets.
+  -->
+  <PropertyGroup>
+    <KeincheckEnabled Condition="'$(KeincheckEnabled)' == '' and '$(Configuration)' == 'Debug'">true</KeincheckEnabled>
+    <KeincheckEnabled Condition="'$(KeincheckEnabled)' == ''">false</KeincheckEnabled>
+  </PropertyGroup>
 
   <!-- ===== ON: the compilation symbol ===================================================== -->
 

@@ -27,7 +27,7 @@ public class KeincheckEnabledGraphTests
               "Keincheck.Avalonia/1.0.0": { "type": "package", "dependencies": { "Avalonia": "12.0.4", "Keincheck.Client": "1.0.0", "Keincheck.Core": "1.0.0" } },
               "Keincheck.Client/1.0.0": { "type": "package", "dependencies": { "Keincheck.Core": "1.0.0", "Keincheck.Protocol": "1.0.0", "Microsoft.Extensions.DependencyInjection": "8.0.1" } },
               "Keincheck.Core/1.0.0": { "type": "package", "dependencies": { "Keincheck.Protocol": "1.0.0", "ModelContextProtocol": "1.4.0" } },
-              "Keincheck.Protocol/1.0.0": { "type": "package", "build": { "buildTransitive/Keincheck.Protocol.props": {} } },
+              "Keincheck.Protocol/1.0.0": { "type": "package", "build": { "buildTransitive/Keincheck.Protocol.targets": {} } },
               "Microsoft.Extensions.DependencyInjection/8.0.1": { "type": "package", "dependencies": { "Microsoft.Extensions.DependencyInjection.Abstractions": "10.0.7" } },
               "Microsoft.Extensions.DependencyInjection.Abstractions/10.0.7": { "type": "package" },
               "ModelContextProtocol/1.4.0": { "type": "package", "dependencies": { "ModelContextProtocol.Core": "1.4.0" } },
