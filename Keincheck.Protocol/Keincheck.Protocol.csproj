@@ -21,4 +21,17 @@
     net8.0). Do NOT add Avalonia or ModelContextProtocol package references here.
   -->
 
+  <!--
+    Ships the KeincheckEnabled switch (on for Debug, off otherwise), which keeps Keincheck out of
+    the builds an app ships. It is here because every other Keincheck package depends on this one,
+    and buildTransitive is what makes it reach the app through them. See
+    buildTransitive/KeincheckEnabled.targets.
+
+    The task source is MSBuild input for the consuming build, not part of this assembly.
+  -->
+  <ItemGroup>
+    <Compile Remove="buildTransitive\**" />
+    <None Include="buildTransitive\**" Pack="true" PackagePath="buildTransitive\" />
+  </ItemGroup>
+
 </Project>

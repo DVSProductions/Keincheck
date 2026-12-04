@@ -1,0 +1,198 @@
+<Project>
+
+  <!--
+    The KeincheckEnabled switch: keeps Keincheck out of the builds you ship.
+
+    Keincheck hands control of an app's UI to whatever can reach it, so most apps want it in
+    development builds only. KeincheckEnabled.props defaults the switch to on for Debug and off for
+    everything else; this file acts on it. It ships in Keincheck.Protocol, under buildTransitive,
+    because every Keincheck package depends on Keincheck.Protocol: whichever one an app references,
+    and whether directly or through one of its own projects, this file comes with it.
+
+    ON
+      - Defines the KEINCHECK compilation symbol. Put the Keincheck wiring, and its `using`, inside
+        #if KEINCHECK.
+      - Nothing else changes.
+
+    OFF
+      - KEINCHECK is not defined, so the wiring compiles out.
+      - Every package that is in the restore only because of Keincheck is removed from the build:
+        the Keincheck packages, the MCP SDK, and the Microsoft.Extensions packages they pull in,
+        unless something else in the app depends on them too. Nothing of theirs is passed to the
+        compiler or copied to the output or the publish folder, and they are absent from the
+        .deps.json. Code that still uses Keincheck outside #if KEINCHECK therefore fails to compile
+        instead of shipping.
+      - A shared framework only those packages asked for is removed as well. That is ASP.NET Core
+        for the embedded Keincheck package: without this it would stay in the runtimeconfig.json
+        and a framework-dependent app would refuse to start where ASP.NET Core is not installed.
+      - Build-time enrollment never runs: KeincheckWebSocketEnroll and KeincheckRemoteEnroll are
+        forced off and the credential-file properties cleared, so no hub is contacted and no
+        credential is embedded. A value passed on the command line cannot be overridden from a
+        file, so that case fails the build rather than enrolling a build that has no Keincheck.
+
+    WHY A BUILD-TIME REMOVAL, NOT A CONDITIONAL PACKAGE REFERENCE
+      NuGet restores once for every configuration: obj/project.assets.json does not know about
+      Debug or Release, and NuGet supports only TargetFramework in PackageReference conditions. An
+      IDE, or CI that restores once and then builds Release without restoring again, builds Release
+      from a restore made for Debug, and a conditional reference silently leaks.
+      Here the reference is unconditional, the restore always contains Keincheck, and each build
+      decides for itself, after ResolvePackageAssets has turned the restore into items and before
+      anything consumes those items. The .deps.json follows, because the SDK builds it from those
+      same items and leaves out libraries with no assets left (TrimDepsJsonLibrariesWithoutAssets,
+      SDK 10 and later; earlier SDKs still list the removed packages by name, with no files).
+
+    Every property, item and target this file adds is named Keincheck* or _Keincheck*, and KEINCHECK
+    is the only compilation symbol it defines.
+
+    A project that still carries a guard target of its own, checking after ResolvePackageAssets that
+    no Keincheck package was restored, must drop it: it runs before the removal below and fails a
+    build that was going to come out clean.
+  -->
+
+  <!-- ===== ON: the compilation symbol ===================================================== -->
+
+  <PropertyGroup Condition="'$(KeincheckEnabled)' == 'true'">
+    <DefineConstants Condition="'$(Language)' != 'VB'">$(DefineConstants);KEINCHECK</DefineConstants>
+    <!-- VB composes FinalDefineConstants before this file is imported, with its own syntax. -->
+    <FinalDefineConstants Condition="'$(Language)' == 'VB'">$(FinalDefineConstants),KEINCHECK=-1</FinalDefineConstants>
+  </PropertyGroup>
+
+  <!-- ===== OFF: no enrollment ============================================================= -->
+
+  <!--
+    These are the properties the enrollment targets in Keincheck.Client and Keincheck.Remote
+    already honour; this file sets them and never touches those targets. Defined after the project
+    file, so they win over whatever the project set.
+  -->
+  <PropertyGroup Condition="'$(KeincheckEnabled)' != 'true'">
+    <KeincheckWebSocketEnroll>false</KeincheckWebSocketEnroll>
+    <KeincheckWebSocketCredentialFile></KeincheckWebSocketCredentialFile>
+    <KeincheckRemoteEnroll>false</KeincheckRemoteEnroll>
+    <KeincheckRemoteCredentialFile></KeincheckRemoteCredentialFile>
+  </PropertyGroup>
+
+  <!--
+    The properties above lose only to a global property (-p: on the command line). Those targets
+    would then enroll a build that contains no Keincheck: contact the hub and embed a credential
+    nothing will ever read. Refuse instead. BeforeTargets runs this whether or not those targets
+    then run, and naming a target that is not imported (no direct Keincheck.Client reference) is
+    harmless.
+  -->
+  <Target Name="_KeincheckRefuseEnrollmentWhenDisabled"
+          BeforeTargets="KeincheckResolveWebSocketCredential;KeincheckResolveRemoteCredential"
+          Condition="'$(KeincheckEnabled)' != 'true'">
+    <Error Condition="'$(KeincheckWebSocketEnroll)' == 'true' or '$(KeincheckWebSocketCredentialFile)' != ''"
+           Text="Keincheck is disabled for this build (KeincheckEnabled=false), but KeincheckWebSocketEnroll or KeincheckWebSocketCredentialFile was passed on the command line, which would enroll a build that contains no Keincheck. Build with -p:KeincheckEnabled=true, or leave the enrollment property out." />
+    <Error Condition="'$(KeincheckRemoteEnroll)' == 'true' or '$(KeincheckRemoteCredentialFile)' != ''"
+           Text="Keincheck is disabled for this build (KeincheckEnabled=false), but KeincheckRemoteEnroll or KeincheckRemoteCredentialFile was passed on the command line, which would enroll a build that contains no Keincheck. Build with -p:KeincheckEnabled=true, or leave the enrollment property out." />
+  </Target>
+
+  <!-- ===== OFF: remove what only Keincheck brought in ===================================== -->
+
+  <!--
+    The graph walk needs the restore's dependency edges and per-package framework references,
+    which no SDK item carries; see the .cs file. Compiled on first use, so only in a build that is
+    actually off.
+  -->
+  <UsingTask TaskName="KeincheckFindExclusiveDependencies"
+             TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <ProjectAssetsFile ParameterType="System.String" Required="true" />
+      <FrameworkReferences ParameterType="Microsoft.Build.Framework.ITaskItem[]" />
+      <ExcludedPackages ParameterType="Microsoft.Build.Framework.ITaskItem[]" Output="true" />
+      <ExcludedFrameworks ParameterType="Microsoft.Build.Framework.ITaskItem[]" Output="true" />
+    </ParameterGroup>
+    <Task>
+      <Code Type="Class" Language="cs" Source="$(MSBuildThisFileDirectory)KeincheckFindExclusiveDependencies.cs" />
+    </Task>
+  </UsingTask>
+
+  <!--
+    AfterTargets ResolvePackageAssets: that target turns the restore into the item lists below,
+    and every consumer of them (references, copy-local, analyzers, the .deps.json, publish,
+    trimming, single-file, ReadyToRun) runs after it. Each list carries NuGetPackageId on every
+    item, which is what MatchOnMetadata joins on.
+
+    The framework reference is removed from both lists because the SDK's own
+    AddTransitiveFrameworkReferences also runs after ResolvePackageAssets, in an order that depends
+    on import order: whichever runs first, the framework does not survive. The task never names a
+    framework the project references itself.
+  -->
+  <Target Name="_KeincheckRemovePackageAssets"
+          AfterTargets="ResolvePackageAssets"
+          Condition="'$(KeincheckEnabled)' != 'true' and Exists('$(ProjectAssetsFile)')">
+
+    <KeincheckFindExclusiveDependencies ProjectAssetsFile="$(ProjectAssetsFile)"
+                                        FrameworkReferences="@(FrameworkReference)">
+      <Output TaskParameter="ExcludedPackages" ItemName="_KeincheckExcludedPackage" />
+      <Output TaskParameter="ExcludedFrameworks" ItemName="_KeincheckExcludedFramework" />
+    </KeincheckFindExclusiveDependencies>
+
+    <ItemGroup>
+      <ResolvedCompileFileDefinitions Remove="@(_KeincheckExcludedPackage)" MatchOnMetadata="NuGetPackageId" MatchOnMetadataOptions="CaseInsensitive" />
+      <RuntimeCopyLocalItems Remove="@(_KeincheckExcludedPackage)" MatchOnMetadata="NuGetPackageId" MatchOnMetadataOptions="CaseInsensitive" />
+      <NativeCopyLocalItems Remove="@(_KeincheckExcludedPackage)" MatchOnMetadata="NuGetPackageId" MatchOnMetadataOptions="CaseInsensitive" />
+      <ResourceCopyLocalItems Remove="@(_KeincheckExcludedPackage)" MatchOnMetadata="NuGetPackageId" MatchOnMetadataOptions="CaseInsensitive" />
+      <RuntimeTargetsCopyLocalItems Remove="@(_KeincheckExcludedPackage)" MatchOnMetadata="NuGetPackageId" MatchOnMetadataOptions="CaseInsensitive" />
+      <ResolvedAnalyzers Remove="@(_KeincheckExcludedPackage)" MatchOnMetadata="NuGetPackageId" MatchOnMetadataOptions="CaseInsensitive" />
+      <_ContentFilesToPreprocess Remove="@(_KeincheckExcludedPackage)" MatchOnMetadata="NuGetPackageId" MatchOnMetadataOptions="CaseInsensitive" />
+      <!-- ResolvePackageAssets itself adds package .pdb and .xml files here when
+           CopyDebugSymbolFilesFromPackages / CopyDocumentationFilesFromPackages are on. -->
+      <ReferenceCopyLocalPaths Remove="@(_KeincheckExcludedPackage)" MatchOnMetadata="NuGetPackageId" MatchOnMetadataOptions="CaseInsensitive" />
+
+      <TransitiveFrameworkReference Remove="@(_KeincheckExcludedFramework)" />
+      <FrameworkReference Remove="@(_KeincheckExcludedFramework)" />
+    </ItemGroup>
+  </Target>
+
+  <!--
+    A tripwire, not part of the mechanism: after reference resolution, nothing from a removed
+    package may be left among the references or the files to copy. It can only fire if a future
+    SDK feeds package assets in through a list the target above does not know, and then it fails
+    the build instead of letting Keincheck ship.
+  -->
+  <Target Name="_KeincheckAssertPackageAssetsRemoved"
+          AfterTargets="ResolveAssemblyReferences"
+          Condition="'$(KeincheckEnabled)' != 'true' and '@(_KeincheckExcludedPackage)' != ''">
+    <ItemGroup>
+      <_KeincheckResolved Include="@(ReferencePath);@(ReferenceCopyLocalPaths)" />
+      <_KeincheckResolvedClean Include="@(_KeincheckResolved)" />
+      <_KeincheckResolvedClean Remove="@(_KeincheckExcludedPackage)" MatchOnMetadata="NuGetPackageId" MatchOnMetadataOptions="CaseInsensitive" />
+      <_KeincheckLeaked Include="@(_KeincheckResolved)" Exclude="@(_KeincheckResolvedClean)" />
+    </ItemGroup>
+    <Error Condition="'@(_KeincheckLeaked)' != ''"
+           Text="Keincheck is disabled for this build (KeincheckEnabled=false), but files from the packages it brought in are still part of it: @(_KeincheckLeaked->'%(Filename)%(Extension)', ', '). This SDK passes package assets through a list Keincheck does not handle yet; please report it. To build anyway, use -p:KeincheckEnabled=true." />
+  </Target>
+
+  <!-- ===== Incremental builds ============================================================= -->
+
+  <!--
+    Flipping the switch between two builds of the same configuration changes which files are
+    copied, but none of the inputs the SDK uses to decide whether the .deps.json is current: it
+    would keep the previous one. An app whose .deps.json omits Keincheck.Client.dll cannot load it,
+    and one that lists it after it was removed fails at startup. Record the state in obj/, rewritten
+    only when it changes, and make it an input of everything that already depends on the project
+    files.
+  -->
+  <Target Name="_KeincheckTrackSwitchState"
+          AfterTargets="ResolvePackageAssets"
+          Condition="'$(DesignTimeBuild)' != 'true'">
+    <PropertyGroup>
+      <_KeincheckSwitchStateFile>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'keincheck.switch'))</_KeincheckSwitchStateFile>
+      <_KeincheckSwitchState>off</_KeincheckSwitchState>
+      <_KeincheckSwitchState Condition="'$(KeincheckEnabled)' == 'true'">on</_KeincheckSwitchState>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(_KeincheckSwitchStateFile)"
+                      Lines="$(_KeincheckSwitchState)"
+                      Overwrite="true"
+                      WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <FileWrites Include="$(_KeincheckSwitchStateFile)" />
+    </ItemGroup>
+    <PropertyGroup>
+      <MSBuildAllProjects>$(MSBuildAllProjects);$(_KeincheckSwitchStateFile)</MSBuildAllProjects>
+    </PropertyGroup>
+  </Target>
+
+</Project>

@@ -12,6 +12,11 @@
     KeincheckVersion is passed on the command line and pinned exactly, so the restore
     cannot silently fall back to a published package from nuget.org and report success
     for something the local pack never produced.
+
+    The package references are unconditional on purpose. Keeping Keincheck out of a Release
+    build is the packages' job (the KeincheckEnabled switch), and the CI job proves it on
+    this project: one restore, then a Debug build that has Keincheck and a Release build
+    and publish that have none of it.
   -->
 
   <PropertyGroup>

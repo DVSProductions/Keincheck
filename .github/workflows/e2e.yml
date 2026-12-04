@@ -12,6 +12,8 @@ name: E2E
 #   * the read-only gate refuses writes while still allowing reads;
 #   * a launched/restarted client keeps its id;
 #   * the packages restore and work in a consuming project;
+#   * from that same single restore, the consumer's Release build and publish contain no
+#     Keincheck at all (the KeincheckEnabled switch the packages carry);
 #   * a REAL browser running the WebAssembly demo attaches over the WebSocket transport
 #     and is drivable — on Windows, and (browser-linux) against a hub running on Linux.
 
@@ -219,9 +221,18 @@ jobs:
               ForEach-Object { Write-Host "evicting cached $_"; Remove-Item $_ -Recurse -Force }
           }
 
-          dotnet build "$dst\ConsumerApp.csproj" -c Release `
+          # ONE restore, shared by every build of this project in this job: the shape IDEs and
+          # most CI have, and the one a configuration-conditional PackageReference gets wrong,
+          # because restore does not know the configuration. The packages' KeincheckEnabled
+          # switch has to be right from a restore that always contains Keincheck.
+          dotnet restore "$dst\ConsumerApp.csproj" -p:KeincheckVersion=${{ env.KEINCHECK_CI_VERSION }}
+          if ($LASTEXITCODE -ne 0) { throw "the packaged consumer failed to restore" }
+
+          # Debug, where the switch is on by default: this is the build the suite drives, so it
+          # also proves the wiring inside #if KEINCHECK was compiled in.
+          dotnet build "$dst\ConsumerApp.csproj" -c Debug --no-restore `
             -p:KeincheckVersion=${{ env.KEINCHECK_CI_VERSION }} -o "$env:RUNNER_TEMP\consumer-out"
-          if ($LASTEXITCODE -ne 0) { throw "the packaged consumer failed to restore or build" }
+          if ($LASTEXITCODE -ne 0) { throw "the packaged consumer failed to build" }
 
           "KEINCHECK_E2E_CONSUMER_EXE=$env:RUNNER_TEMP\consumer-out\ConsumerApp.exe" | Out-File $env:GITHUB_ENV -Append
 
@@ -235,6 +246,16 @@ jobs:
           $v = "$v".Trim()
           if ($v -ne 'false') { throw "build\Keincheck.Remote.targets was not imported (KeincheckRemoteEnroll='$v')" }
           Write-Host "Keincheck.Remote.targets imported, enrollment off by default"
+
+          # And the switch arrived through Keincheck.Protocol's buildTransitive folder, which the
+          # consumer only references transitively: on for Debug, off for Release.
+          foreach ($case in @(@('Debug', 'true'), @('Release', 'false'))) {
+            $v = dotnet msbuild "$env:RUNNER_TEMP\consumer\ConsumerApp.csproj" -getProperty:KeincheckEnabled `
+                   -p:Configuration=$($case[0]) -p:KeincheckVersion=${{ env.KEINCHECK_CI_VERSION }}
+            $v = "$v".Trim()
+            if ($v -ne $case[1]) { throw "KeincheckEnabled is '$v' for $($case[0]), expected '$($case[1])'" }
+          }
+          Write-Host "KeincheckEnabled imported: on for Debug, off for Release"
 
       - name: The Client package's MSBuild targets reached the app through Keincheck.Avalonia
         run: |
@@ -271,6 +292,120 @@ jobs:
             throw "the enrollment target ran but did not report the missing hub"
           }
           Write-Host "Keincheck.Client.targets imported through Keincheck.Avalonia, enrollment off by default"
+
+      - name: A Release consumer ships no Keincheck, from the same restore
+        run: |
+          # Everything here builds with --no-restore from the one restore made above.
+          $proj = "$env:RUNNER_TEMP\consumer\ConsumerApp.csproj"
+          $ver  = "-p:KeincheckVersion=${{ env.KEINCHECK_CI_VERSION }}"
+          # The assemblies the switch must remove: the Keincheck packages and the MCP SDK.
+          $pattern = '^(Keincheck|ModelContextProtocol)(\.|$)'
+
+          function Get-AssemblyReferences([string] $dll) {
+            $fs = [IO.File]::OpenRead($dll)
+            try {
+              $pe = [System.Reflection.PortableExecutable.PEReader]::new($fs)
+              $md = [System.Reflection.Metadata.PEReaderExtensions]::GetMetadataReader($pe)
+              $md.AssemblyReferences | ForEach-Object { $md.GetString($md.GetAssemblyReference($_).Name) }
+            } finally { $fs.Dispose() }
+          }
+
+          # What a directory contains of Keincheck: files, .deps.json entries, references.
+          function Get-Keincheck([string] $dir) {
+            [pscustomobject] @{
+              Files = @(Get-ChildItem $dir -Recurse -File -Filter *.dll | Where-Object { $_.BaseName -match $pattern } |
+                        ForEach-Object Name)
+              Deps  = @([regex]::Matches((Get-Content "$dir\ConsumerApp.deps.json" -Raw), '"((?:Keincheck|ModelContextProtocol)[^"/]*)/') |
+                        ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+              Refs  = @(Get-AssemblyReferences "$dir\ConsumerApp.dll" | Where-Object { $_ -match $pattern })
+            }
+          }
+
+          function Assert-None([string] $dir, [string] $what) {
+            $k = Get-Keincheck $dir
+            if ($k.Files) { throw "$what ships Keincheck: $($k.Files -join ', ')" }
+            if ($k.Deps)  { throw "$what lists Keincheck in its .deps.json: $($k.Deps -join ', ')" }
+            if ($k.Refs)  { throw "$what's ConsumerApp.dll references $($k.Refs -join ', ')" }
+            Write-Host "${what}: no Keincheck file, .deps.json entry or assembly reference"
+          }
+
+          # The checks above would also pass if they could not see Keincheck at all, so first
+          # show that they do, on a build that has it.
+          function Assert-Some([string] $dir, [string] $what) {
+            $k = Get-Keincheck $dir
+            if (-not ($k.Files -contains 'Keincheck.Avalonia.dll')) { throw "$what is missing Keincheck.Avalonia.dll" }
+            if (-not ($k.Deps -contains 'Keincheck.Avalonia'))      { throw "$what's .deps.json does not list Keincheck.Avalonia" }
+            if (-not ($k.Refs -contains 'Keincheck.Avalonia'))      { throw "$what's ConsumerApp.dll does not reference Keincheck.Avalonia: the wiring was compiled out" }
+            Write-Host "${what}: has Keincheck ($($k.Files.Count) assemblies)"
+          }
+
+          Assert-Some "$env:RUNNER_TEMP\consumer-out" "Debug build"
+
+          # The Release build runs with both kinds of build-time enrollment opted into, the way a
+          # browser or remote app's project file would (environment variables are overridable
+          # properties, like the project's own). The Client targets now reach this app through
+          # Keincheck.Avalonia, so they are imported, but with Keincheck off they must stay inert:
+          # contact nothing and need no hub. The hub path does not exist, so had either target
+          # run it would have warned that it found no hub.
+          $enroll = @{
+            KeincheckWebSocketEnroll = 'true'; KeincheckWebSocketOrigin = 'http://localhost:5000'
+            KeincheckRemoteEnroll    = 'true'; KeincheckHubExe = "$env:RUNNER_TEMP\no-hub-here\Keincheck.Hub.exe"
+          }
+          $enroll.GetEnumerator() | ForEach-Object { Set-Item "env:$($_.Key)" $_.Value }
+          $out = dotnet build $proj -c Release --no-restore $ver -o "$env:RUNNER_TEMP\consumer-release"
+          $code = $LASTEXITCODE
+          $enroll.Keys | ForEach-Object { Remove-Item "env:$_" }
+          $out | Write-Host
+          if ($code -ne 0) { throw "the Release build failed" }
+          if ($out | Select-String -SimpleMatch 'Keincheck: no hub found at') {
+            throw "an enrollment target ran in a Release build, with Keincheck off"
+          }
+          Assert-None "$env:RUNNER_TEMP\consumer-release" "Release build"
+
+          # A command-line property cannot be overridden from a file, so with Keincheck off that
+          # opt-in is refused outright rather than enrolling a build that contains no Keincheck.
+          $out = dotnet msbuild $proj -t:KeincheckResolveWebSocketCredential -nologo $ver -p:Configuration=Release `
+                   -p:KeincheckWebSocketEnroll=true -p:KeincheckWebSocketOrigin=http://localhost:5000 `
+                   -p:KeincheckHubExe="$env:RUNNER_TEMP\no-hub-here\Keincheck.Hub.exe"
+          if ($LASTEXITCODE -eq 0 -or -not ($out | Select-String -SimpleMatch 'Keincheck is disabled for this build')) {
+            $out | Write-Host
+            throw "a command-line enrollment opt-in was not refused in a Release build"
+          }
+          Write-Host "Release build: enrollment inert when opted into by the project, refused from the command line"
+
+          dotnet publish $proj -c Release --no-restore $ver -o "$env:RUNNER_TEMP\consumer-publish"
+          if ($LASTEXITCODE -ne 0) { throw "the Release publish failed" }
+          Assert-None "$env:RUNNER_TEMP\consumer-publish" "Release publish"
+
+          # The override puts it back, still from the same restore.
+          dotnet build $proj -c Release --no-restore $ver -p:KeincheckEnabled=true -o "$env:RUNNER_TEMP\consumer-release-on"
+          if ($LASTEXITCODE -ne 0) { throw "the Release build with KeincheckEnabled=true failed" }
+          Assert-Some "$env:RUNNER_TEMP\consumer-release-on" "Release build with KeincheckEnabled=true"
+
+          # The embedded package adds a framework reference to ASP.NET Core. Left in place it
+          # makes a framework-dependent app refuse to start without ASP.NET Core installed, even
+          # with every Keincheck assembly gone, so its removal is checked separately.
+          $emb = "$env:RUNNER_TEMP\consumer-embedded"
+          Copy-Item "$env:RUNNER_TEMP\consumer" $emb -Recurse -Force
+          Remove-Item "$emb\obj", "$emb\bin" -Recurse -Force -ErrorAction SilentlyContinue
+          dotnet add "$emb\ConsumerApp.csproj" package Keincheck --version ${{ env.KEINCHECK_CI_VERSION }} --no-restore
+          if ($LASTEXITCODE -ne 0) { throw "could not add the Keincheck package" }
+          dotnet restore "$emb\ConsumerApp.csproj" $ver
+          if ($LASTEXITCODE -ne 0) { throw "the embedded consumer failed to restore" }
+          foreach ($case in @(@('Debug', $true), @('Release', $false))) {
+            $out = "$emb-$($case[0])"
+            dotnet build "$emb\ConsumerApp.csproj" -c $($case[0]) --no-restore $ver -o $out
+            if ($LASTEXITCODE -ne 0) { throw "the embedded consumer failed to build ($($case[0]))" }
+            # One framework is written as "framework", several as "frameworks".
+            $options = (Get-Content "$out\ConsumerApp.runtimeconfig.json" -Raw | ConvertFrom-Json).runtimeOptions
+            $frameworks = @(@($options.framework) + @($options.frameworks) | Where-Object { $_ } | ForEach-Object name)
+            if (-not ($frameworks -contains 'Microsoft.NETCore.App')) { throw "could not read the frameworks of $out\ConsumerApp.runtimeconfig.json" }
+            if (($frameworks -contains 'Microsoft.AspNetCore.App') -ne $case[1]) {
+              throw "embedded consumer, $($case[0]): runtimeconfig.json frameworks are '$($frameworks -join ', ')'"
+            }
+            Write-Host "embedded consumer, $($case[0]): frameworks $($frameworks -join ', ')"
+          }
+          Assert-None "$emb-Release" "Release build with the embedded package"
 
       # ---- drive it -----------------------------------------------------------
 

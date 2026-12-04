@@ -22,4 +22,16 @@
     <ProjectReference Include="..\..\Keincheck.Protocol\Keincheck.Protocol.csproj" />
   </ItemGroup>
 
+  <!--
+    The KeincheckEnabled switch's package graph logic. It ships as source in the Protocol package,
+    compiled into the consuming build by RoslynCodeTaskFactory; KEINCHECK_TASK_TESTS compiles the
+    graph half of the same file here, without the MSBuild task around it.
+  -->
+  <PropertyGroup>
+    <DefineConstants>$(DefineConstants);KEINCHECK_TASK_TESTS</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\Keincheck.Protocol\buildTransitive\KeincheckFindExclusiveDependencies.cs" Link="KeincheckFindExclusiveDependencies.cs" />
+  </ItemGroup>
+
 </Project>

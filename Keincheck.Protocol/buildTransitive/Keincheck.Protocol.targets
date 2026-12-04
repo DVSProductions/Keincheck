@@ -1,0 +1,6 @@
+<Project>
+
+  <!-- See Keincheck.Protocol.props. -->
+  <Import Project="$(MSBuildThisFileDirectory)KeincheckEnabled.targets" />
+
+</Project>

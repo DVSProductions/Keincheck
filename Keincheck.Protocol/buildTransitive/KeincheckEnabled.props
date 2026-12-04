@@ -1,0 +1,21 @@
+<Project>
+
+  <!--
+    KeincheckEnabled: whether this build contains Keincheck at all.
+
+    On for the Debug configuration, off for every other one, including custom configurations. A
+    project overrides it like any property: set <KeincheckEnabled>true</KeincheckEnabled> (or false)
+    in the project file or a Directory.Build.props, or pass -p:KeincheckEnabled=true|false.
+
+    It is defaulted here, before the project file is evaluated, so the project can read it (to make
+    something of its own depend on the same switch); KeincheckEnabled.targets does everything that
+    acts on it, after the project file, so whatever the project sets is what counts.
+
+    What the switch does is described in KeincheckEnabled.targets.
+  -->
+  <PropertyGroup>
+    <KeincheckEnabled Condition="'$(KeincheckEnabled)' == '' and '$(Configuration)' == 'Debug'">true</KeincheckEnabled>
+    <KeincheckEnabled Condition="'$(KeincheckEnabled)' == ''">false</KeincheckEnabled>
+  </PropertyGroup>
+
+</Project>

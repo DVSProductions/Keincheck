@@ -1,5 +1,7 @@
 using Avalonia;
+#if KEINCHECK
 using Keincheck.Avalonia;
+#endif
 
 namespace ConsumerApp;
 
@@ -7,6 +9,12 @@ namespace ConsumerApp;
 /// The whole point of this fixture: one line of Keincheck wiring, reached through a
 /// NuGet package reference rather than a project reference.
 /// </summary>
+/// <remarks>
+/// The wiring sits inside <c>#if KEINCHECK</c>, the way the packages expect it: the symbol
+/// is defined by the KeincheckEnabled switch the packages carry (on for Debug), and a build
+/// with the switch off compiles this out and ships no Keincheck at all. The E2E job builds
+/// both and checks each.
+/// </remarks>
 internal static class Program
 {
     [STAThread]
@@ -14,12 +22,19 @@ internal static class Program
         .StartWithClassicDesktopLifetime(args);
 
     public static AppBuilder BuildAvaloniaApp()
-        => AppBuilder.Configure<App>()
+    {
+        var builder = AppBuilder.Configure<App>()
             .UsePlatformDetect()
-            .LogToTrace()
-            .UseMcpClient(o =>
-            {
-                o.AppId = "consumer";
-                o.Log = message => Console.Error.WriteLine($"[keincheck] {message}");
-            });
+            .LogToTrace();
+
+#if KEINCHECK
+        builder = builder.UseMcpClient(o =>
+        {
+            o.AppId = "consumer";
+            o.Log = message => Console.Error.WriteLine($"[keincheck] {message}");
+        });
+#endif
+
+        return builder;
+    }
 }
