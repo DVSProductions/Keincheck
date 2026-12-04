@@ -51,11 +51,11 @@ Two deployment models share one introspection engine:
 1. **Install the Hub** from the [latest release](https://github.com/DVSProductions/Keincheck/releases)
    (a self-updating [Velopack](https://velopack.io) app) — see [Platforms](#platforms) for
    which asset to grab.
-2. **Connect your AI client:** hub tray menu ▸ **Set up AI assistant** ▸ Claude Code, Claude
-   Desktop, Kimi Code or All, then restart the AI client. This registers a `keincheck-hub` MCP
-   server that runs `keincheck-connect`, the stdio bridge installed next to the hub, by its
-   absolute path; the bridge starts the hub whenever it is not running. It is not on your
-   `PATH`, so for any other client, configure that absolute path — see
+2. **Connect your AI client:** **Set up AI assistant** (top right of the hub window, or in its
+   tray menu) ▸ Claude Code, Claude Desktop, Kimi Code or All, then restart the AI client. This
+   registers a `keincheck-hub` MCP server that runs `keincheck-connect`, the stdio bridge that
+   ships with the hub, by its absolute path; the bridge starts the hub whenever it is not
+   running. It is not on your `PATH`, so for any other client, configure that absolute path — see
    [Connect your AI client](https://github.com/DVSProductions/Keincheck/blob/main/docs/getting-started.md#4-connect-your-ai-client).
 3. **Add the client** to your app and give it a stable id. Avalonia, with `Keincheck.Avalonia`:
    ```csharp
@@ -270,11 +270,13 @@ hub for you:
 ```
 
 It writes to `obj/` (never the source tree), embeds the result as the
-`Keincheck.Remote.Credential` resource, reuses the existing one until it nears expiry, and
-**warns rather than failing** when there is no hub — a build machine without one must not break.
-It looks for the hub at its Windows install path; on Linux and macOS set `KeincheckHubExe` (or
-`KEINCHECK_HUB_EXE`) to the hub executable. The app has to read the embedded credential itself
-— see step 3.
+`Keincheck.Remote.Credential` resource, which `RemoteChannelConnector.FromCredential()` reads,
+reuses the existing one until it nears expiry, and **warns rather than failing** when there is
+no hub — a build machine without one must not break. It finds the hub at its default install
+location on Windows, macOS and Linux (listed in
+[Remote and browser apps](https://github.com/DVSProductions/Keincheck/blob/main/docs/getting-started.md#remote-and-browser-apps));
+anywhere else, set `KeincheckHubExe` (or `KEINCHECK_HUB_EXE`). `KeincheckRemoteTarget` defaults
+to the build machine's name (0.13.0 left it empty off Windows, so enrollment failed there).
 
 **(c) Ask once yourself, then point the build at it.** The CI case: get a credential with (a),
 store it as a secret, and hand the build the path.
@@ -285,9 +287,9 @@ store it as a secret, and hand the build the path.
 </PropertyGroup>
 ```
 
-`KEINCHECK_REMOTE_FILE` works too. **(c) always wins over (b)** — if you supplied a credential
-the build will never quietly mint a different one — and a supplied path that does not exist is
-a hard error rather than a silent fallback.
+In a build with `KeincheckRemoteEnroll` on, `KEINCHECK_REMOTE_FILE` works too. **(c) always
+wins over (b)** — if you supplied a credential the build will never quietly mint a different
+one — and a supplied path that does not exist is a hard error rather than a silent fallback.
 
 Never commit a credential. Build-issued ones default to 90 days, hand-issued to 365.
 
@@ -300,32 +302,18 @@ builder.UseMcpClient(o =>
     o.AppId = "myapp";
     o.Log = msg => Console.Error.WriteLine($"[keincheck] {msg}");
 
-    // Returns null when neither KEINCHECK_REMOTE_FILE nor KEINCHECK_REMOTE is set, so the
-    // same build still uses the local pipe on a developer's desk.
-    o.Connector = RemoteChannelConnector.FromEnvironment();
+    // KEINCHECK_REMOTE_FILE / KEINCHECK_REMOTE, else a credential the build embedded; null
+    // when there is neither, so the same build still uses the local pipe on a developer's desk.
+    o.Connector = RemoteChannelConnector.FromCredential();
 });
 ```
 
-Set `KEINCHECK_REMOTE` (the bundle) or `KEINCHECK_REMOTE_FILE` (a path to it) on the target
-machine. Setting `o.Log` is worth doing: without it a failed attach reports only to
-`Debug.WriteLine`, which a Release build compiles out.
-
-`FromEnvironment()` reads those two variables and nothing else. A credential the build embedded
-with (b) or (c) is a manifest resource your app has to load, for example as a fallback:
-
-```csharp
-o.Connector = RemoteChannelConnector.FromEnvironment() ?? EmbeddedRemoteConnector();
-
-static RemoteChannelConnector? EmbeddedRemoteConnector()
-{
-    using var stream = typeof(Program).Assembly
-        .GetManifestResourceStream("Keincheck.Remote.Credential");
-    if (stream is null)
-        return null;
-    using var reader = new StreamReader(stream);
-    return RemoteChannelConnector.FromBundle(reader.ReadToEnd());
-}
-```
+With (a), set `KEINCHECK_REMOTE` (the bundle) or `KEINCHECK_REMOTE_FILE` (a path to it) on the
+target machine; with (b) or (c) the credential is already in the app. Setting `o.Log` is worth
+doing: without it a failed attach reports only to `Debug.WriteLine`, which a Release build
+compiles out. If the project that embeds the credential is a library rather than the
+executable, call `FromCredential()` from that library, or pass its assembly:
+`RemoteChannelConnector.FromCredential(typeof(App).Assembly)`.
 
 **4. Give the client a route to the hub.** Either bind the hub to a reachable address:
 
@@ -380,7 +368,7 @@ protects the hub — but it is always an explicit choice, and you will need a fi
 
 | Symptom | Cause |
 |---|---|
-| The app never appears in `hub_list_clients`, and says nothing | No credential reached the connector. `RemoteChannelConnector.FromEnvironment()` returned null, so it silently used the local pipe instead. It reads only `KEINCHECK_REMOTE_FILE` / `KEINCHECK_REMOTE`, never a credential the build embedded — load that one yourself (step 3). Set `o.Log` so the client can tell you. |
+| The app never appears in `hub_list_clients`, and says nothing | No credential reached the connector. `RemoteChannelConnector.FromCredential()` found neither `KEINCHECK_REMOTE_FILE` / `KEINCHECK_REMOTE` nor an embedded credential, returned null, and the app used the local pipe instead. If the build embedded it in a library, pass that assembly (step 3). Set `o.Log` so the client can tell you. |
 | *"the remote credential … expired"* | Re-issue with `hub_remote_issue`. The client stops rather than retrying, on purpose — a doomed reconnect loop would handshake every few seconds forever. |
 | *"The hub refused the session (revoked)"* | That credential was revoked, or was issued by a different hub. Issue a fresh one. |
 | *"No Keincheck hub reachable at …"* | Nothing is listening at that address. Check `hub_remote_status` for `boundEndpoint`, and remember `hub_remote_enable` only takes effect on a new port after the listener rebinds. |
@@ -427,13 +415,15 @@ transport, the engine, the Avalonia adapter, the remote listener — is portable
 | | Hub | Release asset | Notes |
 |---|---|---|---|
 | **Windows** x64 | ✅ | `Keincheck.Hub-win-Setup.exe` | Per-user install under `%LOCALAPPDATA%\Keincheck.Hub`. Starts at login via the per-user `Run` key |
-| **Linux** x64 | ✅ | `Keincheck.Hub.AppImage` | `chmod +x` and run. Autostart via an XDG `.desktop` entry |
-| **macOS** arm64 / x64 | ✅ | `Keincheck.Hub-osx-arm64-Setup.pkg` / `Keincheck.Hub-osx-x64-Setup.pkg` | Ad-hoc signed, **not notarized** — see below. Autostart via a `LaunchAgent` |
+| **Linux** x64 | ✅ | `Keincheck.Hub.AppImage` | Keep it somewhere permanent, `chmod +x` and run. Autostart via an XDG `.desktop` entry |
+| **macOS** arm64 / x64 | ✅ | `Keincheck.Hub-osx-arm64-Setup.pkg` / `Keincheck.Hub-osx-x64-Setup.pkg` | Installs `/Applications/Keincheck Hub.app`. Ad-hoc signed, **not notarized** — see below. Autostart via a `LaunchAgent` |
 
 Windows and macOS also have a `-Portable.zip`. Every build carries `keincheck-connect`, the stdio
-bridge an AI client starts, next to the hub executable; the hub's **Set up AI assistant** menu
-registers it with Claude Code, Claude Desktop and Kimi Code. Login autostart can be turned off
-from the tray (**Start hub at login**) at no cost, since the bridge starts the hub on demand.
+bridge an AI client starts, next to the hub executable; on Linux the hub also copies it to
+`~/.local/share/Keincheck/bin/`, which outlives the AppImage's temporary mount. The hub's
+**Set up AI assistant** menu, in its window and its tray, registers it with Claude Code, Claude
+Desktop and Kimi Code. Login autostart can be turned off from the tray (**Start hub at login**)
+at no cost, since the bridge starts the hub on demand.
 
 ### Platform notes
 
@@ -499,6 +489,7 @@ the pipe connector nor `Keincheck.Remote` can reach the hub from WebAssembly. Wh
 is the browser's own WebSocket API. Point the client at it:
 
 ```csharp
+using Avalonia;
 using Keincheck.Avalonia;
 using Keincheck.Client;
 
@@ -523,16 +514,11 @@ framing, the same register handshake. Only the bytes travel differently.
 
 **Bound at build time.** `FromCredential()` reads a credential the build embedded, so the app
 attaches to the hub it was compiled against and no other. Opt in much as `Keincheck.Remote`
-does — but the enrollment targets ship in `Keincheck.Client`, and NuGet only imports them when
-the app references that package **directly**. A reference to `Keincheck.Avalonia` alone brings
-in the library without the targets, and the properties below are then silently ignored:
+does; the enrollment targets ship in `Keincheck.Client` and reach the app through its
+`Keincheck.Avalonia` reference. (0.13.0 needs a direct `Keincheck.Client` reference for that,
+or the properties below are silently ignored.)
 
 ```xml
-<ItemGroup>
-  <PackageReference Include="Keincheck.Avalonia" Version="0.13.0" />
-  <PackageReference Include="Keincheck.Client" Version="0.13.0" />   <!-- for the enrollment targets -->
-</ItemGroup>
-
 <PropertyGroup>
   <KeincheckWebSocketEnroll>true</KeincheckWebSocketEnroll>
   <KeincheckWebSocketOrigin>http://localhost:5000</KeincheckWebSocketOrigin>

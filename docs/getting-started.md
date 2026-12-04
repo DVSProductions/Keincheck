@@ -2,7 +2,7 @@
 
 This guide takes an existing Avalonia or WPF app to the point where your AI coding agent can
 see and drive it, and shows how to keep Keincheck out of the builds you ship. It is written
-against **0.13.0**.
+against **0.14.0**; where 0.13.0 behaves differently, the text says so.
 
 The [README](../README.md) stays the reference for the full tool list, remote access and
 browser apps; this page links to it instead of repeating it.
@@ -54,7 +54,7 @@ so your app can target .NET 8 or later.
 | A UI toolkit with no adapter yet | **`Keincheck.Client`** | The framework-free client. Implement `IUiAdapter` and `IUiDispatcher` from `Keincheck.Core` and start it with `BrokerClientHost.Start(adapter, dispatcher, options)`. The Avalonia and WPF packages are the reference implementations of that seam. |
 | One Avalonia app, no hub at all | **`Keincheck`** (embedded) | Everything `Keincheck.Avalonia` adds, plus Kestrel: `ModelContextProtocol.AspNetCore` and a framework reference to `Microsoft.AspNetCore.App`, so a framework-dependent app then needs the ASP.NET Core runtime installed. Avalonia only. |
 | The app runs on another machine than the hub | add **`Keincheck.Remote`** | Only `Keincheck.Protocol`; sockets, TLS and X.509 are in-box. An app that does not reference it contains no networking code at all. See [Remote](../README.md#remote). |
-| Avalonia in the browser (WebAssembly) | **`Keincheck.Avalonia`** plus a *direct* **`Keincheck.Client`** reference | The WebSocket transport. Not `Keincheck.Remote`: a browser has no sockets or `X509Certificate2`. See [Browser apps](../README.md#browser-apps-websocket-transport). |
+| Avalonia in the browser (WebAssembly) | **`Keincheck.Avalonia`** | The WebSocket transport, from `Keincheck.Client`. Not `Keincheck.Remote`: a browser has no sockets or `X509Certificate2`. See [Browser apps](../README.md#browser-apps-websocket-transport). |
 
 Some detail behind the table:
 
@@ -64,11 +64,11 @@ Some detail behind the table:
   `http://127.0.0.1:3001`, loopback only and **without any authentication**, so any process on
   the machine can drive the app. The one thing only embedded can do is serve your own tools:
   it also registers every `[McpServerTool]` class in your app's entry assembly.
-- **Browser apps need the direct `Keincheck.Client` reference** because that package carries
-  the MSBuild targets that enroll the build with the hub, and NuGet does not import a
-  dependency's build targets transitively here: `Keincheck.Avalonia`'s dependency on
-  `Keincheck.Client` excludes build assets. Without the direct reference,
-  `KeincheckWebSocketEnroll` is simply ignored and the app ships without a credential.
+- **The browser enrollment targets come with `Keincheck.Avalonia`.** They ship in
+  `Keincheck.Client` as `buildTransitive`, so they reach your app through the adapter package,
+  and an extra direct `Keincheck.Client` reference is harmless. 0.13.0 did not do this: there, a
+  browser app needs a direct `Keincheck.Client` reference, or `KeincheckWebSocketEnroll` is
+  silently ignored.
 - **Remote and the browser enroll at build time.** With `KeincheckRemoteEnroll` or
   `KeincheckWebSocketEnroll` set to `true`, the *build* runs the installed hub to mint and
   embed a credential. That matters for [section 6](#6-keep-keincheck-out-of-release-builds):
@@ -82,8 +82,14 @@ It is a self-updating [Velopack](https://velopack.io) app.
 | Platform | Asset | Notes |
 |---|---|---|
 | Windows x64 | `Keincheck.Hub-win-Setup.exe` | Installs per user under `%LOCALAPPDATA%\Keincheck.Hub`; the running hub and `keincheck-connect.exe` are in its `current` folder. Lives in the tray. |
-| Linux x64 | `Keincheck.Hub.AppImage` | `chmod +x` it and run it. Opens its window on launch, because Linux has no guaranteed tray; see [Platform notes](../README.md#platform-notes) for the tray and the X11 libraries a minimal install lacks. |
-| macOS (Apple Silicon / Intel) | `Keincheck.Hub-osx-arm64-Setup.pkg` / `Keincheck.Hub-osx-x64-Setup.pkg` (or the `-Portable.zip`) | Ad-hoc signed, not notarized: allow the first launch once under **System Settings > Privacy & Security > Open Anyway**. |
+| Linux x64 | `Keincheck.Hub.AppImage` | Put it somewhere permanent first, then `chmod +x` it and run it. If you move it later, run it once from the new place so autostart and the bridge follow it. Opens its window on launch, because Linux has no guaranteed tray; see [Platform notes](../README.md#platform-notes) for the tray and the X11 libraries a minimal install lacks. |
+| macOS (Apple Silicon / Intel) | `Keincheck.Hub-osx-arm64-Setup.pkg` / `Keincheck.Hub-osx-x64-Setup.pkg` (or the `-Portable.zip`) | The `.pkg` installs `/Applications/Keincheck Hub.app`. With the `.zip`, move the app into Applications before its first launch, or macOS runs it from a temporary copy and the hub records that path. Ad-hoc signed, not notarized: allow the first launch once under **System Settings > Privacy & Security > Open Anyway**. |
+
+On Linux the hub keeps its stable paths in `~/.local/share/Keincheck/bin/` (or
+`$XDG_DATA_HOME/Keincheck/bin/`): a copy of `keincheck-connect`, refreshed on every hub start,
+and `Keincheck.Hub`, a link to the AppImage. Upgrading from 0.13.0 needs nothing from you: the
+next hub start repairs the AI client entries and the autostart entry that 0.13.0 pointed into
+the AppImage's temporary mount.
 
 What to expect once it runs:
 
@@ -99,18 +105,16 @@ What to expect once it runs:
 
 ### The easy way: let the hub do it
 
-Open the hub's tray menu and choose **Set up AI assistant**, then **Claude Code**,
-**Claude Desktop**, **Kimi Code** or **All**. Restart the AI client afterwards; clients only
-read their MCP configuration at startup.
+Choose **Set up AI assistant**, then **Claude Code**, **Claude Desktop**, **Kimi Code** or
+**All**. It is at the top right of the hub window and in the tray menu, so a Linux desktop
+without a tray reaches it from the window. Restart the AI client afterwards; clients only read
+their MCP configuration at startup.
 
 The first time the hub window opens, the hub also offers to do this for all three at once. It
-asks only once, and not at all if any of them is already set up. On a Linux desktop without a
-working tray that offer is the only way in: if you dismissed it, delete
-`~/.local/share/Keincheck/claude-setup.offered` and restart the hub to see it again, or
-configure the client by hand as below.
+asks only once, and not at all if any of them is already set up.
 
-What it writes is an MCP server named `keincheck-hub` that starts the `keincheck-connect`
-installed next to the hub, by absolute path:
+What it writes is an MCP server named `keincheck-hub` that starts `keincheck-connect` by its
+absolute path (the paths are under [By hand](#by-hand-or-for-another-mcp-client)), in:
 
 | Client | File it edits |
 |---|---|
@@ -136,20 +140,26 @@ works if you put it there yourself.
   "mcpServers": {
     "keincheck-hub": {
       "type": "stdio",
-      "command": "<absolute path to keincheck-connect, next to the hub executable>",
+      "command": "<absolute path to keincheck-connect, from the table below>",
       "args": []
     }
   }
 }
 ```
 
-On Windows that path is `%LOCALAPPDATA%\Keincheck.Hub\current\keincheck-connect.exe`; write it
-out in full rather than relying on the client to expand `%LOCALAPPDATA%`. On Linux and macOS
-the simplest way to get it right is to run the tray setup once and copy the path it wrote.
+| OS | Path of `keincheck-connect` |
+|---|---|
+| Windows | `%LOCALAPPDATA%\Keincheck.Hub\current\keincheck-connect.exe` |
+| macOS | `/Applications/Keincheck Hub.app/Contents/MacOS/keincheck-connect` |
+| Linux | `~/.local/share/Keincheck/bin/keincheck-connect` (there once the hub has run) |
+
+Write the path out in full rather than relying on the client to expand `%LOCALAPPDATA%` or `~`.
 
 `keincheck-connect` finds the hub to start in this order: `--hub-exe <path>`, the
 `KEINCHECK_HUB_EXE` environment variable, then the hub next to itself. Its diagnostics go to
-stderr, prefixed `[keincheck-connect]`; stdout carries nothing but MCP.
+stderr, prefixed `[keincheck-connect]`; stdout carries nothing but MCP. On Linux and macOS, a
+hub it starts writes its own output to `/dev/null`, so the hub's log lines do not appear in the
+AI client's MCP log.
 
 A client that speaks MCP over HTTP can skip the bridge and use the hub's loopback endpoint,
 `http://127.0.0.1:3100`. Both routes reach the same tools, but only `keincheck-connect` can
@@ -256,40 +266,22 @@ described next.
 ## 6. Keep Keincheck out of Release builds
 
 Keincheck hands full control of your app's UI to anything that can reach it, so most apps
-should not ship it. Wrapping the `UseMcpClient` call in `#if DEBUG` is not enough on its own:
-as long as the `PackageReference` is unconditional, the Keincheck assemblies are still copied
-into the Release output and listed in its `.deps.json`, merely unused. To remove them, make the
-package reference and the call depend on the same switch.
-
-### The recommended pattern
-
-In the `.csproj`:
+should not ship it. `#if DEBUG` around the call is not enough on its own: with an unconditional
+`PackageReference`, the Keincheck assemblies still land in the Release output and its
+`.deps.json`. Make the reference Debug-only as well:
 
 ```xml
-<PropertyGroup>
-  <!-- On for Debug, off for everything else. Override with -p:KeincheckEnabled=true|false. -->
-  <KeincheckEnabled Condition="'$(KeincheckEnabled)' == '' and '$(Configuration)' == 'Debug'">true</KeincheckEnabled>
-  <DefineConstants Condition="'$(KeincheckEnabled)' == 'true'">$(DefineConstants);KEINCHECK</DefineConstants>
-</PropertyGroup>
-
-<ItemGroup Condition="'$(KeincheckEnabled)' == 'true'">
-  <PackageReference Include="Keincheck.Avalonia" Version="0.13.0" />  <!-- or Keincheck.Wpf -->
+<ItemGroup Condition="'$(Configuration)' == 'Debug'">
+  <PackageReference Include="Keincheck.Avalonia" Version="0.14.0" />
 </ItemGroup>
-
-<!-- Fails the build if Keincheck is off but the restore it is using still contains it. -->
-<Target Name="KeincheckAssertExcluded" AfterTargets="ResolvePackageAssets"
-        Condition="'$(KeincheckEnabled)' != 'true'">
-  <Error Condition="'@(RuntimeCopyLocalItems->AnyHaveMetadataValue('NuGetPackageId', 'Keincheck.Protocol'))' == 'true'"
-         Text="Keincheck is disabled for this build, but the package restore it is using includes it. Restore with the same configuration as the build: dotnet restore -p:Configuration=$(Configuration)" />
-</Target>
 ```
 
-In code, guard the call **and** the `using`, since the namespace does not exist in a build
-without the package. Avalonia:
+In code, put `#if DEBUG` around the `using` and the call, since the namespace does not exist in
+a build without the package:
 
 ```csharp
 using Avalonia;
-#if KEINCHECK
+#if DEBUG
 using Keincheck.Avalonia;
 #endif
 
@@ -299,7 +291,7 @@ public static AppBuilder BuildAvaloniaApp()
         .UsePlatformDetect()
         .LogToTrace();
 
-#if KEINCHECK
+#if DEBUG
     builder = builder.UseMcpClient(o =>
     {
         o.AppId = "myapp";
@@ -311,106 +303,96 @@ public static AppBuilder BuildAvaloniaApp()
 }
 ```
 
-WPF is the same idea: `#if KEINCHECK` around `using Keincheck.Wpf;` and around the
-`this.UseKeincheckClient(...)` call in `OnStartup`.
+WPF is the same with `Keincheck.Wpf`:
 
-Why a property of its own instead of testing `DEBUG` directly:
+```xml
+<ItemGroup Condition="'$(Configuration)' == 'Debug'">
+  <PackageReference Include="Keincheck.Wpf" Version="0.14.0" />
+</ItemGroup>
+```
 
-- **One switch drives both halves.** The package reference and the compile constant cannot
-  disagree, which is what would otherwise let a build compile the call without the package or
-  ship the package without the call.
-- **It can be overridden per build.** `dotnet build -c Release -p:KeincheckEnabled=true`
-  produces a Release build *with* Keincheck, for a test rig or a device you want to reach
-  remotely; `-p:KeincheckEnabled=false` turns it off in Debug. Custom configurations
-  (`Staging`, `DebugNoAi`, ...) are off unless you say otherwise.
-- **It scales.** In a multi-project solution, put the `PropertyGroup` in a
-  `Directory.Build.props` and every app uses the same rule.
+```csharp
+using System.Windows;
+#if DEBUG
+using Keincheck.Wpf;
+#endif
 
-### What ends up in the output
+public partial class App : Application
+{
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
 
-With the snippets above in an Avalonia 12 app or a WPF app, against the 0.13.0 packages:
+#if DEBUG
+        this.UseKeincheckClient(o =>
+        {
+            o.AppId = "myapp";
+            o.Log = message => System.Diagnostics.Trace.WriteLine($"[keincheck] {message}");
+        });
+#endif
+    }
+}
+```
 
-- `dotnet build -c Debug`: the output contains `Keincheck.Avalonia.dll` (or `Keincheck.Wpf.dll`),
-  `Keincheck.Client.dll`, `Keincheck.Core.dll`, `Keincheck.Protocol.dll` and the MCP SDK, and
-  the `.deps.json` lists them.
-- `dotnet build -c Release` and `dotnet publish -c Release`: no Keincheck or MCP SDK assembly
-  in the output, no Keincheck entry in the `.deps.json`, and the app assembly holds no reference
-  to Keincheck.
-- `dotnet build -c Release -p:KeincheckEnabled=true`: Keincheck is back in.
-
-### The one trap: restore is not per configuration
-
-NuGet resolves packages in a separate *restore* step, and the result (`obj/project.assets.json`)
-is shared by every configuration; officially,
-[NuGet supports](https://learn.microsoft.com/nuget/consume-packages/package-references-in-project-files#adding-a-packagereference-condition)
-only `TargetFramework` in a `PackageReference` condition. The pattern works with the .NET CLI,
-but know where it can slip:
-
-- `dotnet build -c Release` and `dotnet publish -c Release` restore with the same
-  configuration they build with, so they are correct.
-- A **separate restore** defaults to Debug. `dotnet restore` followed by
-  `dotnet build -c Release --no-restore`, a common CI shape, builds Release from a Debug
-  restore, and the Keincheck assemblies end up in the Release output. Restore with the
-  configuration you are about to build: `dotnet restore -p:Configuration=Release`.
-- An **IDE** may likewise build one configuration from a restore made for another until it
-  restores again.
-
-The `KeincheckAssertExcluded` target turns that silent case into a build error. The reverse
-mistake (a Debug build from a Release restore) needs no guard: it fails to compile, because the
-`#if KEINCHECK` code cannot find the `Keincheck` namespace.
+A Debug build then contains `Keincheck.Avalonia.dll` (or `Keincheck.Wpf.dll`),
+`Keincheck.Client.dll`, `Keincheck.Core.dll`, `Keincheck.Protocol.dll` and the MCP SDK; a
+Release build contains none of them, and its `.deps.json` does not mention Keincheck.
+NuGet's restore is shared by all configurations, so restore with the configuration you build:
+a plain `dotnet build -c Release` or `dotnet publish -c Release` does, but `dotnet restore`
+followed by `dotnet build -c Release --no-restore` puts Keincheck in the Release output.
 
 ### Remote and browser apps
 
 Both enroll at *build* time: with `KeincheckRemoteEnroll` or `KeincheckWebSocketEnroll` set to
 `true`, the build runs the installed hub to mint a credential and embeds it in your assembly.
-Those targets ship inside the packages, so they exist only in builds that reference them:
+Those MSBuild targets ship inside the packages, so only builds that reference the packages have
+them:
 
-- Put `Keincheck.Remote` (or the direct `Keincheck.Client` reference a browser app needs) in the
-  same conditional `ItemGroup`. A build with Keincheck off then has no enrollment targets, and an
-  enrollment property set there does nothing.
-- Every build with Keincheck **on** and enrollment enabled contacts the hub on the build
-  machine. They pass `--if-missing`, so after the first build the existing credential in `obj/`
-  is reused (a remote one is renewed when it nears expiry), and on a machine without a hub the
-  build warns instead of failing. Out of the box the targets look for the hub where the Windows
-  installer puts it; on Linux and macOS, set `KeincheckHubExe` (or `KEINCHECK_HUB_EXE`) to the
-  hub executable.
-- A remote app you want to reach is often a Release build deployed to another machine. Build it
-  with `-p:KeincheckEnabled=true`, or move that app's switch to a configuration of its own.
-- A credential embedded in a build is extractable from that build. That is why the
-  [Remote](../README.md#remote) and [Browser apps](../README.md#browser-apps-websocket-transport)
-  sections treat it as revocable, and one more reason not to ship enrolled builds.
+- Put `Keincheck.Remote` in the same Debug-only `ItemGroup`. The browser enrollment targets
+  arrive with `Keincheck.Avalonia` itself, so a Release build has neither, and an enrollment
+  property set for it does nothing.
+- A build that has them, with enrollment on, contacts the hub on the build machine. It passes
+  `--if-missing`, so after the first build the credential in `obj/` is reused (a remote one is
+  renewed when it nears expiry), and on a machine without a hub the build warns instead of
+  failing. The targets look for the hub where it installs by default; for any other location,
+  set `KeincheckHubExe` (or `KEINCHECK_HUB_EXE`) to the hub executable:
 
-With `Keincheck.Remote`, the connector line goes inside the same `#if KEINCHECK` block. Note
-that `RemoteChannelConnector.FromEnvironment()` reads only `KEINCHECK_REMOTE_FILE` and
-`KEINCHECK_REMOTE`; a credential the build embedded has to be read explicitly:
+  | OS | Default `KeincheckHubExe` |
+  |---|---|
+  | Windows | `%LOCALAPPDATA%\Keincheck.Hub\current\Keincheck.Hub.exe` |
+  | macOS | `~/Applications/Keincheck Hub.app/Contents/MacOS/Keincheck.Hub` if that app exists, else `/Applications/Keincheck Hub.app/Contents/MacOS/Keincheck.Hub` |
+  | Linux | `~/.local/share/Keincheck/bin/Keincheck.Hub`, or under `$XDG_DATA_HOME` when that is set; there once the hub has run |
+
+- An app you want to reach on another machine has to be a build with Keincheck in it, such as
+  its Debug build.
+- An embedded credential is readable by anyone who has the binary. With a remote one they can
+  attach to your hub as that machine until it expires (a build-issued one lasts 90 days by
+  default) or you revoke it with `hub_remote_revoke`. Embed one only in builds that stay on machines you control;
+  otherwise set `KeincheckRemoteEmbedCredential=false` and deliver it through
+  `KEINCHECK_REMOTE_FILE`. A browser app's token is a different case: see
+  [Browser apps](../README.md#browser-apps-websocket-transport).
+
+With `Keincheck.Remote`, the connector line goes inside the same `#if DEBUG` block.
+`RemoteChannelConnector.FromCredential()` reads `KEINCHECK_REMOTE_FILE` / `KEINCHECK_REMOTE`
+first, then a credential the build embedded, and returns null (the local pipe) when there is
+neither:
 
 ```csharp
-#if KEINCHECK
+#if DEBUG
     builder = builder.UseMcpClient(o =>
     {
         o.AppId = "myapp";
         o.Log = message => Console.Error.WriteLine($"[keincheck] {message}");
-        // KEINCHECK_REMOTE_FILE / KEINCHECK_REMOTE first, then a credential the build
-        // embedded; null (the local pipe) when there is neither.
-        o.Connector = RemoteChannelConnector.FromEnvironment() ?? EmbeddedRemoteConnector();
+        o.Connector = RemoteChannelConnector.FromCredential();
     });
-#endif
-
-#if KEINCHECK
-// FromEnvironment() does not look at the embedded resource, so read it here.
-private static RemoteChannelConnector? EmbeddedRemoteConnector()
-{
-    using var stream = typeof(Program).Assembly
-        .GetManifestResourceStream("Keincheck.Remote.Credential");
-    if (stream is null)
-        return null;
-    using var reader = new StreamReader(stream);
-    return RemoteChannelConnector.FromBundle(reader.ReadToEnd());
-}
 #endif
 ```
 
-(`using Keincheck.Remote;` goes inside the `#if KEINCHECK` at the top of the file.)
+If the project that embeds the credential is a library rather than the executable, call
+`FromCredential()` from that library, or pass its assembly:
+`RemoteChannelConnector.FromCredential(typeof(App).Assembly)`.
+
+(`using Keincheck.Remote;` goes inside the `#if DEBUG` at the top of the file.)
 
 ## 7. First steps once connected
 
@@ -446,7 +428,9 @@ Restart the client after running **Set up AI assistant**; clients read their MCP
 at startup. Check the file the setup reported writing (the result dialog lists each path). If
 you configured it by hand, the command must be the absolute path of `keincheck-connect`.
 If `keincheck-connect` itself fails with *"Hub is not running and the hub executable was not
-found"*, pass `--hub-exe <path>` or set `KEINCHECK_HUB_EXE`.
+found"*, pass `--hub-exe <path>` or set `KEINCHECK_HUB_EXE`. On Linux and macOS, *"fatal: Hub
+did not start within 15s"* whether or not a hub is running is a bug in the 0.13.0 bridge, which
+could not see the running hub; update the hub.
 
 **The app is not in `hub_list_clients`.**
 - Is Keincheck in this build at all? With the pattern above, a Release build has no
