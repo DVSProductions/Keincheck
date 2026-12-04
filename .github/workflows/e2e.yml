@@ -204,6 +204,21 @@ jobs:
           </configuration>
           "@ | Set-Content "$dst\nuget.config" -Encoding UTF8
 
+          # Evict this version from the global packages folder before restoring. The NuGet
+          # cache step restores that folder from an earlier run, and with it that run's
+          # Keincheck.* packages at this same fixed version. Restore takes a version it already
+          # has without looking at any feed, so the consumer was built from whatever an older
+          # commit packed, and the checks below tested that instead of this commit.
+          $gp = (dotnet nuget locals global-packages --list) |
+                  Select-String '^global-packages:\s*(.+)$' |
+                  ForEach-Object { $_.Matches[0].Groups[1].Value.Trim() } | Select-Object -First 1
+          if ($gp -and (Test-Path $gp)) {
+            Get-ChildItem $gp -Directory -Filter 'keincheck*' |
+              ForEach-Object { Join-Path $_.FullName '${{ env.KEINCHECK_CI_VERSION }}' } |
+              Where-Object { Test-Path $_ } |
+              ForEach-Object { Write-Host "evicting cached $_"; Remove-Item $_ -Recurse -Force }
+          }
+
           dotnet build "$dst\ConsumerApp.csproj" -c Release `
             -p:KeincheckVersion=${{ env.KEINCHECK_CI_VERSION }} -o "$env:RUNNER_TEMP\consumer-out"
           if ($LASTEXITCODE -ne 0) { throw "the packaged consumer failed to restore or build" }
