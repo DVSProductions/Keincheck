@@ -36,9 +36,24 @@
     Ships the optional build-time WebSocket enrollment, which binds a browser app to one hub at
     compile time. OFF unless a consuming project sets KeincheckWebSocketEnroll=true, so merely
     installing this package never makes a build contact anything.
+
+    Packed to buildTransitive\ as well as build\, and buildTransitive\ is the one that matters.
+    Apps reference Keincheck.Avalonia or Keincheck.Wpf (or Keincheck, which brings in
+    Keincheck.Avalonia), not this package, and both depend on it with exclude="Build", the SDK's
+    default for a ProjectReference. That blocks build\ but not buildTransitive\, at any depth.
+    With build\ alone the targets never reached the app:
+    KeincheckWebSocketEnroll was ignored without a word, and a browser app built with it shipped
+    with no credential. The app is where they must run, because the credential is embedded in,
+    and read back from, the entry assembly.
+
+    There is no double import. Given both folders, NuGet imports buildTransitive\ alone, for a
+    direct reference as well as a transitive one, so a project that also references this package
+    directly still gets one copy. buildTransitive\ needs NuGet 5.0, far older than any SDK that
+    can build for net8.0; build\ stays for anything that predates it or imports it by path. The E2E workflow builds a consumer that references
+    only Keincheck.Avalonia and checks that the targets ran in it.
   -->
   <ItemGroup>
-    <None Include="build\Keincheck.Client.targets" Pack="true" PackagePath="build\" />
+    <None Include="build\Keincheck.Client.targets" Pack="true" PackagePath="build\;buildTransitive\" />
   </ItemGroup>
 
 </Project>
