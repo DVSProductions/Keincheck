@@ -42,7 +42,7 @@ public sealed class BrowserRig : IAsyncDisposable
     /// <summary>
     /// Publishes nothing and builds nothing: the bundle is produced by CI (or by hand) and
     /// pointed at through <see cref="E2EEnvironment.BrowserBundleVar"/>. Building wasm from
-    /// inside a test would need the wasm-tools workload at test time and would hide a build
+    /// inside a test would need a WebAssembly workload at test time and would hide a build
     /// failure inside a test failure.
     /// </summary>
     public static async Task<BrowserRig> StartAsync(string bundleDirectory)

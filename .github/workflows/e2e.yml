@@ -137,8 +137,12 @@ jobs:
       # Every part of this chain broke at least once while it was written, and each break
       # looked like success somewhere else, so it is worth the two extra minutes.
 
+      # restore, not `install wasm-tools`: the workload a net10.0 browser project needs
+      # depends on the SDK, and the runner image's SDK moves under us. On SDK 11,
+      # wasm-tools covers net11.0 only; this project needs wasm-tools-net10, and without
+      # it the publish SUCCEEDED with no AppBundle. Restore asks the project which one.
       - name: Install the WebAssembly workload
-        run: dotnet workload install wasm-tools
+        run: dotnet workload restore samples/Keincheck.Browser.Demo/Keincheck.Browser.Demo.csproj
 
       - name: Publish the browser demo, enrolled against the installed hub
         run: |
@@ -333,8 +337,9 @@ jobs:
             libice6 libsm6 libx11-6 libxext6 libxrandr2 libxi6 libxcursor1 \
             libfontconfig1 libgl1 xvfb
 
+      # restore rather than a named workload; see the same step in the Windows job.
       - name: Install the WebAssembly workload
-        run: dotnet workload install wasm-tools
+        run: dotnet workload restore samples/Keincheck.Browser.Demo/Keincheck.Browser.Demo.csproj
 
       # No Velopack here: vpk targets an installer format this job does not need, and the
       # rig only requires the hub and the shim co-located in one directory.

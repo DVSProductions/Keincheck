@@ -47,9 +47,16 @@ nor the mutual-TLS transport can reach the hub.
 
 Both jobs do the same four things:
 
-1. `dotnet workload install wasm-tools` — the browser target framework needs it, and **without
-   it the build silently produces an ordinary .NET app**: a `.exe`, a `runtimes/` folder, no
-   `_framework`, no `.wasm`, and complete success.
+1. `dotnet workload restore` on the demo project — the browser target framework needs a
+   WebAssembly workload, and **which one depends on the SDK**: `wasm-tools` on SDK 10, but
+   `wasm-tools-net10` on SDK 11, where `wasm-tools` covers net11.0 only. The runner image's
+   SDK changes without notice, so the step asks the project instead of naming one. Getting
+   it wrong has looked like success twice: without the RID the build produced an ordinary
+   .NET app (a `.exe`, a `runtimes/` folder, no `.wasm`), and on SDK 11 without
+   `wasm-tools-net10` it published a runtime with no AppBundle. The demo now sets
+   `WasmGenerateAppBundle`, which turns the second case into a NETSDK1147 error, and
+   `SelfContained`, which SDK 11 stopped inferring for it; without that the WebAssembly
+   targets find no runtime pack and fail in their nested publish.
 2. Publish `samples/Keincheck.Browser.Demo` with `KeincheckHubExe` pointing at the hub. That
    build asks the hub to allowlist `http://localhost:5000`, mint a token and embed it.
 3. `playwright install chromium` — Playwright's own browser, not the runner's, so the version
