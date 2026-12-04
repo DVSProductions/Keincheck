@@ -51,6 +51,13 @@ public sealed class McpClientOptions
     /// });
     /// </code>
     /// <para>
+    /// To read one source only, assign <c>RemoteChannelConnector.FromEnvironment()</c> instead,
+    /// which looks at <c>KEINCHECK_REMOTE_FILE</c> / <c>KEINCHECK_REMOTE</c> and ignores an
+    /// embedded credential, also returning null when neither is set. Or assign
+    /// <c>RemoteChannelConnector.FromFile(path)</c> or <c>FromBundle(text)</c>, which always
+    /// return a connector.
+    /// </para>
+    /// <para>
     /// Build the connector once, as above: the client reuses it for every reconnect and does not
     /// dispose it.
     /// </para>
