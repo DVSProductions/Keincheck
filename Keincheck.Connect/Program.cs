@@ -131,12 +131,11 @@ public static class Program
     /// <para>Where the platform has named mutexes the per-user single-instance mutex is the fast
     /// answer to "is a hub up": if it exists one is; otherwise this launches the hub exe and
     /// waits for it to claim the mutex.</para>
-    /// <para>NativeAOT has no named mutexes on Linux or macOS, so there this shim cannot see
-    /// the mutex at all, and waiting for it to appear used to fail every connection after 15
-    /// seconds, whether a hub was running or not. There the pipe answers instead (it is the
-    /// authoritative check anyway: two hubs cannot serve one name). A short connect finds a
-    /// hub that is already up, and that connection becomes the session, so the hub never sees
-    /// a throwaway probe.</para>
+    /// <para>On Linux and macOS this NativeAOT shim cannot see the hub's mutex at all, and
+    /// waiting for it to appear used to fail every connection after 15 seconds, whether a hub
+    /// was running or not. There the pipe answers instead (it is the authoritative check
+    /// anyway: two hubs cannot serve one name). A short connect finds a hub that is already
+    /// up, and that connection becomes the session, so the hub never sees a throwaway probe.</para>
     /// <para>Either way, final reachability is proven by <see cref="PipeTransport.ConnectAsync"/>,
     /// whose backoff covers the gap between "process up" and "pipe listening".</para>
     /// </remarks>
@@ -154,7 +153,6 @@ public static class Program
                 break;
 
             case null:
-                Log("no named mutex on this platform; asking the pipe whether a hub is up");
                 try
                 {
                     var existing = await PipeTransport.ConnectAsync(pipeName, PipeProbeTimeout, ct)
@@ -206,16 +204,22 @@ public static class Program
     }
 
     /// <summary>
-    /// Launches the hub as a fully detached process so it survives this shim exiting and
-    /// never inherits/writes to the shim's stdio (stdout is MCP-only). The hub elects
-    /// itself single-instance via its mutex, so a redundant launch is harmless.
+    /// Launches the hub as a detached process so it survives this shim exiting. The hub
+    /// elects itself single-instance via its mutex, so a redundant launch is harmless.
     /// </summary>
+    /// <remarks>
+    /// On Linux and macOS a child inherits stdin, stdout and stderr, which here are the AI
+    /// client's pipes. A hub holding them would keep the client from ever seeing end-of-file
+    /// after this shim exits (measured: a reader waited until it was killed), and anything it
+    /// printed to stdout would land in the MCP stream. The hub is a daemon, so there it starts
+    /// on <c>/dev/null</c> instead, through <c>sh -c 'exec ...'</c> so no pipe of ours exists to
+    /// break later. Windows starts the GUI-subsystem hub directly, as before.
+    /// </remarks>
     private static void LaunchHub(string exe)
     {
         Log($"launching hub: {exe}");
         var psi = new ProcessStartInfo
         {
-            FileName = exe,
             WorkingDirectory = Path.GetDirectoryName(exe) ?? AppContext.BaseDirectory,
             UseShellExecute = false,
             CreateNoWindow = true,
@@ -225,6 +229,18 @@ public static class Program
             RedirectStandardInput = false,
         };
 
+        if (OperatingSystem.IsWindows())
+        {
+            psi.FileName = exe;
+        }
+        else
+        {
+            psi.FileName = "/bin/sh";
+            psi.ArgumentList.Add("-c");
+            psi.ArgumentList.Add("exec \"$0\" </dev/null >/dev/null 2>&1");
+            psi.ArgumentList.Add(exe);
+        }
+
         using var child = Process.Start(psi)
             ?? throw new InvalidOperationException($"Failed to start hub process '{exe}'.");
         // We do not keep a handle: the hub is a daemon and outlives the shim.
@@ -232,11 +248,19 @@ public static class Program
 
     /// <summary>
     /// True if the hub's per-user single-instance mutex already exists (the hub holds it
-    /// for its lifetime), false if it does not, and <c>null</c> when this platform cannot
-    /// tell: NativeAOT on Linux and macOS has no named mutexes. We open without owning.
+    /// for its lifetime), false if it does not, and <c>null</c> when this shim cannot tell.
+    /// We open without owning.
     /// </summary>
+    /// <remarks>
+    /// Only Windows can tell. On Linux and macOS this NativeAOT shim does not see the mutex
+    /// the hub holds: <c>TryOpenExisting</c> reports it absent while a hub is running
+    /// (measured on both), so a "false" there means nothing and the caller asks the pipe.
+    /// </remarks>
     private static bool? IsHubRunning()
     {
+        if (!OperatingSystem.IsWindows())
+            return null;
+
         try
         {
             if (Mutex.TryOpenExisting(PipeNames.SingleInstanceMutex, out var existing))

@@ -160,7 +160,7 @@ jobs:
           ( "$exe" >/dev/null 2>&1 & ) || true
           sleep 20
           if pgrep -fa Keincheck.Hub; then echo "EVIDENCE: the autostart entry started a hub"; else echo "EVIDENCE: the autostart entry started NOTHING"; fi
-          pkill -f Keincheck.Hub || true
+          pkill -f Keincheck.Hub || true; sleep 3; pkill -9 -f Keincheck.Hub || true; sleep 1
 
       - name: Build-time enrollment with no KeincheckHubExe (the targets' default hub path)
         run: |
