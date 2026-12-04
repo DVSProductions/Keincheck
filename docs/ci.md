@@ -54,7 +54,9 @@ Both jobs do the same four things:
    it wrong has looked like success twice: without the RID the build produced an ordinary
    .NET app (a `.exe`, a `runtimes/` folder, no `.wasm`), and on SDK 11 without
    `wasm-tools-net10` it published a runtime with no AppBundle. The demo now sets
-   `WasmGenerateAppBundle`, which turns the second case into a NETSDK1147 error.
+   `WasmGenerateAppBundle`, which turns the second case into a NETSDK1147 error, and
+   `SelfContained`, which SDK 11 stopped inferring for it; without that the WebAssembly
+   targets find no runtime pack and fail in their nested publish.
 2. Publish `samples/Keincheck.Browser.Demo` with `KeincheckHubExe` pointing at the hub. That
    build asks the hub to allowlist `http://localhost:5000`, mint a token and embed it.
 3. `playwright install chromium` — Playwright's own browser, not the runner's, so the version
