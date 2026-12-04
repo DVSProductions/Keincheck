@@ -204,6 +204,21 @@ jobs:
           </configuration>
           "@ | Set-Content "$dst\nuget.config" -Encoding UTF8
 
+          # Evict this version from the global packages folder before restoring. The NuGet
+          # cache step restores that folder from an earlier run, and with it that run's
+          # Keincheck.* packages at this same fixed version. Restore takes a version it already
+          # has without looking at any feed, so the consumer was built from whatever an older
+          # commit packed, and the checks below tested that instead of this commit.
+          $gp = (dotnet nuget locals global-packages --list) |
+                  Select-String '^global-packages:\s*(.+)$' |
+                  ForEach-Object { $_.Matches[0].Groups[1].Value.Trim() } | Select-Object -First 1
+          if ($gp -and (Test-Path $gp)) {
+            Get-ChildItem $gp -Directory -Filter 'keincheck*' |
+              ForEach-Object { Join-Path $_.FullName '${{ env.KEINCHECK_CI_VERSION }}' } |
+              Where-Object { Test-Path $_ } |
+              ForEach-Object { Write-Host "evicting cached $_"; Remove-Item $_ -Recurse -Force }
+          }
+
           dotnet build "$dst\ConsumerApp.csproj" -c Release `
             -p:KeincheckVersion=${{ env.KEINCHECK_CI_VERSION }} -o "$env:RUNNER_TEMP\consumer-out"
           if ($LASTEXITCODE -ne 0) { throw "the packaged consumer failed to restore or build" }
@@ -220,6 +235,42 @@ jobs:
           $v = "$v".Trim()
           if ($v -ne 'false') { throw "build\Keincheck.Remote.targets was not imported (KeincheckRemoteEnroll='$v')" }
           Write-Host "Keincheck.Remote.targets imported, enrollment off by default"
+
+      - name: The Client package's MSBuild targets reached the app through Keincheck.Avalonia
+        run: |
+          # A browser app's build-time enrollment lives in Keincheck.Client's targets, but apps
+          # reference Keincheck.Avalonia, whose dependency on Keincheck.Client excludes build
+          # assets. The targets reach the app only because they are packed as buildTransitive.
+          # In 0.13.0 they were not, and KeincheckWebSocketEnroll was ignored without a word:
+          # the build succeeded and the browser app shipped with no credential.
+          $proj = "$env:RUNNER_TEMP\consumer\ConsumerApp.csproj"
+          $ver  = "-p:KeincheckVersion=${{ env.KEINCHECK_CI_VERSION }}"
+
+          # A direct reference would import them by itself and make this check prove nothing.
+          if (Select-String -Path $proj -SimpleMatch 'Include="Keincheck.Client"' -Quiet) {
+            throw "the fixture references Keincheck.Client directly, so it cannot prove the transitive import"
+          }
+
+          # Imported, and inert until opted into.
+          $v = dotnet msbuild $proj -getProperty:KeincheckWebSocketEnroll $ver
+          $v = "$v".Trim()
+          if ($v -ne 'false') { throw "Keincheck.Client.targets was not imported (KeincheckWebSocketEnroll='$v')" }
+
+          # Opted into, the enrollment target runs in the APP's build, where the credential has
+          # to be embedded. The hub path deliberately does not exist, so it warns that it found
+          # no hub and contacts nothing; that warning is the proof it ran. A missing target
+          # fails the call instead (MSB4057).
+          $out = dotnet msbuild $proj -t:KeincheckResolveWebSocketCredential -nologo $ver `
+                   -p:KeincheckWebSocketEnroll=true `
+                   -p:KeincheckWebSocketOrigin=http://localhost:5000 `
+                   -p:KeincheckHubExe="$env:RUNNER_TEMP\no-hub-here\Keincheck.Hub.exe"
+          $code = $LASTEXITCODE
+          $out | Write-Host
+          if ($code -ne 0) { throw "the enrollment target did not run in the consumer (exit $code)" }
+          if (-not ($out | Select-String -SimpleMatch 'Keincheck: no hub found at')) {
+            throw "the enrollment target ran but did not report the missing hub"
+          }
+          Write-Host "Keincheck.Client.targets imported through Keincheck.Avalonia, enrollment off by default"
 
       # ---- drive it -----------------------------------------------------------
 

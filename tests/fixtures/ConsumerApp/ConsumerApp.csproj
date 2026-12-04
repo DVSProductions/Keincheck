@@ -35,7 +35,10 @@
 
   <ItemGroup>
     <!-- The package under test. Pulls Keincheck.Client + Core + Protocol transitively —
-         if any of those pack wrong, this restore is where it surfaces. -->
+         if any of those pack wrong, this restore is where it surfaces. Keincheck.Client is
+         deliberately NOT referenced directly: the job checks that its build-time enrollment
+         targets reach this app through Keincheck.Avalonia alone, as they must for a browser
+         app, and a direct reference would import them by itself and hide a regression. -->
     <PackageReference Include="Keincheck.Avalonia" Version="$(KeincheckVersion)" />
     <!-- Included so the package's own build\Keincheck.Remote.targets gets imported into a
          real consumer build. That targets file is inert unless opted into, which is
