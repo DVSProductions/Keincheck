@@ -74,7 +74,7 @@ public static class SemanticTools
 
             // ONE shared visited-guard across ALL roots and the merged logical+visual walk:
             // a real app's overlay/adorner cross-links make the merged graph cyclic, and an
-            // unguarded walk StackOverflow-kills the host (see CollectText in InspectionTools).
+            // unguarded walk StackOverflow-kills the host (see the text walk in VisibleText).
             var visited = new HashSet<object>(ReferenceEqualityComparer.Instance);
             var budget = new NodeBudget(MaxNodes);
 

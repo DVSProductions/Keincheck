@@ -198,7 +198,13 @@ a launch on process id.
 **Addressing:** stable per-session handles (`ctl-1a`) plus a CSS-ish selector engine
 (`Button[Name=Save]`, `#Save`, `.toolGroup`, `Button.primary`, `StackPanel > TextBox`).
 The `.class` selector matches author style-class membership (Avalonia `Classes="…"`);
-frameworks without style classes match nothing.
+frameworks without style classes match nothing. `[AutomationName=x]` matches the accessible
+name a screen reader announces (`AutomationProperties.Name` or the automation peer's own,
+never the `x:Name`), so an icon button without an `x:Name` is still one selector:
+`Button[AutomationName='Camera Settings']`. `:has-text(text)` matches a control whose visible
+text, as `get_text` returns it, contains `text`, quoted or bare, parentheses allowed:
+`Border.OverlayCard:has-text(Optris.Sdk)`. It walks the subtree, so every ancestor of the text
+matches too; combine it with a type or class.
 
 ## Remote
 

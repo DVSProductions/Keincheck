@@ -30,4 +30,13 @@
     <ProjectReference Include="..\Keincheck.Protocol\Keincheck.Protocol.csproj" />
   </ItemGroup>
 
+  <!-- The selector tokenizer and parser are internal (the grammar is the API, not these
+       types) but are worth testing directly: quoting, nesting and the malformed cases are
+       easier to pin as tokens than through a live tree. -->
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
+      <_Parameter1>Keincheck.Tests</_Parameter1>
+    </AssemblyAttribute>
+  </ItemGroup>
+
 </Project>

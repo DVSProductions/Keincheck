@@ -991,6 +991,12 @@ advertised, and no list-changed notifications are emitted. In that mode:
   style classes (e.g. WPF) match nothing here.
 - Attribute: `[Text=Save]` — match by a property value; composes with the above
   (`Button.primary[IsDefault=true]`).
+- Accessible name: `[AutomationName='Camera Settings']` — match what a screen reader
+  announces (`AutomationProperties.Name` or the peer's own name, never the `x:Name`); finds
+  icon buttons that have no `x:Name`.
+- Visible text: `Border.card:has-text(Optris.Sdk)` — match a control whose visible text (as
+  `get_text` returns it) contains the text; the argument may be quoted or bare, with spaces
+  and balanced parentheses. It walks the subtree, so combine it with a type or class.
 - Descendant: `Window TextBox` — a `TextBox` anywhere under a `Window`.
 Combine them: `#dialog Button.primary`.
 

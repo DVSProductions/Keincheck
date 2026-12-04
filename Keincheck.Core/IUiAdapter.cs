@@ -86,6 +86,22 @@ public interface IUiAdapter
     /// <summary>The element's <c>Name</c>, or <c>null</c> when unset/empty.</summary>
     string? GetName(object element);
 
+    /// <summary>
+    /// The element's accessible name: what a screen reader announces for it, as its
+    /// UI-Automation peer reports it (an explicit <c>AutomationProperties.Name</c>, or the
+    /// peer's own derivation such as a string <c>Content</c>). <c>null</c> when the element has
+    /// none or it is empty. This is the source of the <c>[AutomationName=value]</c> selector
+    /// predicate.
+    /// </summary>
+    /// <remarks>
+    /// Unlike <see cref="GetSemanticInfo"/>'s name, this never falls back to the element's
+    /// <see cref="GetName">Name</see> (<c>x:Name</c>): an element without an accessible name
+    /// has none, and <c>#Name</c> / <c>[Name=x]</c> address the <c>x:Name</c>. The default
+    /// returns <c>null</c> because the neutral layer has no automation peers; adapters
+    /// override it. UI-thread only.
+    /// </remarks>
+    string? GetAccessibleName(object element) => null;
+
     /// <summary>The window/popup title if <paramref name="element"/> is a window, else <c>null</c>.</summary>
     string? GetTitle(object element);
 

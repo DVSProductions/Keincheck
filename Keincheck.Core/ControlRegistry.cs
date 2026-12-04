@@ -22,11 +22,15 @@ namespace Keincheck.Core;
 ///   <item><c>.class</c> — matches by author style-class membership (e.g. <c>.toolGroup</c>); ordinal / case-sensitive. Combinable: <c>Type.class</c>, multi-class <c>.a.b</c> (requires all), and <c>.class[Name=x]</c>. Matches nothing on frameworks without style classes (e.g. WPF).</item>
 ///   <item><c>Type[Name=x]</c> — type plus a <c>Name</c> attribute equal to <c>x</c>.</item>
 ///   <item><c>#Name</c> — matches any control whose <c>Name</c> equals <c>Name</c>.</item>
+///   <item><c>[AutomationName=x]</c> — matches a control whose accessible name (what a screen reader announces: <c>AutomationProperties.Name</c>, or the automation peer's own derivation such as a string <c>Content</c>; see <see cref="IUiAdapter.GetAccessibleName"/>) equals <c>x</c>; ordinal / case-sensitive. Never falls back to <c>x:Name</c>, so a control without an accessible name never matches. E.g. <c>Button[AutomationName='Camera Settings']</c>.</item>
+///   <item><c>:has-text(text)</c> — pseudo-class: matches a control whose flattened visible text (exactly what <c>get_text</c> with <c>visibleOnly: true</c> returns for it: the subtree's texts joined with single spaces) contains <c>text</c>; ordinal / case-sensitive. Follows a type, classes and attributes (<c>Border.card:has-text(Optris.Sdk)</c>) or stands alone; chained ones must all hold. Pseudo-classes come last in a simple selector. The argument is quoted (<c>'...'</c> or <c>"..."</c>, literal) or bare (trimmed; may hold spaces and balanced parentheses: <c>:has-text(Iron(III) oxide)</c>). It walks the control's subtree, so every ancestor of the text matches too: combine it with a type or class.</item>
 ///   <item><c>A B</c> — descendant combinator: <c>B</c> anywhere under <c>A</c>.</item>
 ///   <item><c>A &gt; B</c> — child combinator: <c>B</c> that is a direct child of <c>A</c>.</item>
 /// </list>
 /// Attribute predicates also accept <c>[Name=x]</c> standalone and quoting:
-/// <c>[Name='my value']</c> or <c>[Name="my value"]</c>.
+/// <c>[Name='my value']</c> or <c>[Name="my value"]</c>. A malformed selector (an
+/// unbalanced parenthesis, an unknown pseudo-class, an empty <c>:has-text()</c>) matches
+/// nothing.
 /// </remarks>
 public sealed class ControlRegistry
 {

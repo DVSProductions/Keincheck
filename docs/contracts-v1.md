@@ -93,6 +93,8 @@ Whitespace-separated chain of simple selectors joined by combinators:
 | `#Name`             | any control whose `Name` equals `Name` (sugar for `[Name=Name]`)  |
 | `[Name=x]`          | standalone attribute predicate (any type)                         |
 | `[Prop=val]`        | any public CLR string-comparable property equals `val`            |
+| `[AutomationName=x]`| accessible name (peer `GetName()`, never `x:Name`) equals `x` (e.g. `Button[AutomationName='Camera Settings']`) |
+| `:has-text(text)`   | pseudo-class, last in a simple selector: the control's visible text (as `get_text` returns it) contains `text`; quoted or bare, balanced parentheses allowed (e.g. `Border.card:has-text(Optris.Sdk)`; walks the subtree, so combine with a type or class) |
 | `A B`               | descendant: `B` anywhere under `A`                                |
 | `A > B`             | child: `B` is a direct child of `A`                               |
 

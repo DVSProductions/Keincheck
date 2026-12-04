@@ -6,6 +6,7 @@ namespace Keincheck.Core;
 /// A parsed CSS-ish selector: a sequence of simple selectors joined by descendant
 /// (whitespace) or child (<c>&gt;</c>) combinators. Matching walks the merged
 /// logical+visual tree under a given root, driven through <see cref="IUiAdapter"/>.
+/// The grammar is documented on <see cref="ControlRegistry"/>.
 /// </summary>
 internal sealed class SelectorChain
 {
@@ -159,12 +160,23 @@ internal sealed class SelectorChain
     /// token (so <c>Button.primary</c> / <c>.a.b</c> survive as one token for
     /// <see cref="SimpleSelector.Parse"/> to split into type + class predicates).
     /// </summary>
-    private static List<string> Tokenize(string selector)
+    /// <remarks>
+    /// A pseudo-class argument in parentheses (<c>:has-text(Iron(III) oxide)</c>) is kept
+    /// whole in its token: its whitespace, a <c>&gt;</c> and brackets inside it are text, not
+    /// combinators. Parentheses nest, so a bare argument may hold balanced pairs. A quote
+    /// opens a quoted argument only as the argument's first non-blank character, so a bare
+    /// argument may contain an apostrophe (<c>:has-text(Don't save)</c>), and a quoted one may
+    /// contain parentheses. An unbalanced parenthesis is a <see cref="FormatException"/>.
+    /// Internal (not private) so the tokenizer can be tested directly.
+    /// </remarks>
+    internal static List<string> Tokenize(string selector)
     {
         var tokens = new List<string>();
         var sb = new StringBuilder();
         var depth = 0;          // inside [ ]
-        char quote = '\0';      // active quote char inside brackets
+        var parens = 0;         // inside a pseudo-class argument ( ), nesting depth
+        var argStart = false;   // just past an argument's '(' with only blanks seen since
+        char quote = '\0';      // active quote char
 
         void Flush()
         {
@@ -185,6 +197,21 @@ internal sealed class SelectorChain
                 continue;
             }
 
+            if (parens > 0)
+            {
+                // Inside a pseudo-class argument every character belongs to the token.
+                sb.Append(ch);
+                if (argStart && (ch == '\'' || ch == '"'))
+                    quote = ch;
+                else if (ch == '(')
+                    parens++;
+                else if (ch == ')')
+                    parens--;
+                if (!char.IsWhiteSpace(ch))
+                    argStart = false;
+                continue;
+            }
+
             switch (ch)
             {
                 case '\'':
@@ -200,6 +227,13 @@ internal sealed class SelectorChain
                     depth = Math.Max(0, depth - 1);
                     sb.Append(ch);
                     break;
+                case '(' when depth == 0:
+                    parens = 1;
+                    argStart = true;
+                    sb.Append(ch);
+                    break;
+                case ')' when depth == 0:
+                    throw new FormatException($"unbalanced ')' in selector '{selector}'");
                 case '>' when depth == 0:
                     Flush();
                     tokens.Add(">");
@@ -212,6 +246,9 @@ internal sealed class SelectorChain
                     break;
             }
         }
+
+        if (parens > 0)
+            throw new FormatException($"unbalanced '(' in selector '{selector}'");
 
         Flush();
         return tokens;
