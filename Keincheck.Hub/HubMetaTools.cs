@@ -908,14 +908,15 @@ something you can do for them from here:
    builder.UseMcpClient(o =>
    {
        o.AppId = "myapp";
-       o.Connector = RemoteChannelConnector.FromEnvironment();   // KEINCHECK_REMOTE[_FILE]
+       o.Connector = RemoteChannelConnector.FromCredential();
    });
    ```
 
-   `FromEnvironment()` returns null when no credential is configured, so the same build still
-   attaches over the local pipe on a developer's machine. Setting `o.Log` is worth suggesting
-   too: without it a failed attach reports only to `Debug.WriteLine`, which a Release build
-   compiles out, so the app just never appears and says nothing.
+   `FromCredential()` reads `KEINCHECK_REMOTE_FILE` / `KEINCHECK_REMOTE` first, then a
+   credential the build embedded, and returns null when there is neither, which means the local
+   pipe: the same build still attaches locally on a developer's machine. Setting `o.Log` is
+   worth suggesting too: without it a failed attach reports only to `Debug.WriteLine`, which a
+   Release build compiles out, so the app just never appears and says nothing.
    `samples/Keincheck.Demo/Program.cs` in the repo is a working example.
 
 3. **Give it a credential.** On the hub side: `hub_remote_enable`, then

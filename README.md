@@ -5,15 +5,20 @@
 ![.NET](https://img.shields.io/badge/.NET-8.0%20%7C%2010.0-512BD4)
 ![Avalonia](https://img.shields.io/badge/Avalonia-12-7B3FE4)
 
-**Let an AI see and drive any [Avalonia](https://avaloniaui.net) app.** Keincheck
+**Let an AI see and drive any [Avalonia](https://avaloniaui.net) or WPF app.** Keincheck
 exposes a [Model Context Protocol](https://modelcontextprotocol.io) (MCP) server over
-your running Avalonia 12 UI — list windows, walk the visual/logical tree, read and
+your running UI — list windows, walk the visual/logical tree, read and
 write control properties, invoke controls through UI Automation, send synthetic input,
 capture screenshots, and read binding errors.
 
 **Supported UI frameworks:** Avalonia 12 and WPF. The introspection engine
 is framework-free and reaches the UI through a single neutral seam (`IUiAdapter`), so new
 toolkits plug in as adapter packages without touching the engine.
+
+> **New here? Start with [Getting started](https://github.com/DVSProductions/Keincheck/blob/main/docs/getting-started.md).**
+> It covers which package to reference, installing the hub, connecting your AI client, every
+> client option, keeping Keincheck out of Release builds, and what to do when something does
+> not show up.
 
 > ### ✨ New — drive apps on *other machines*
 >
@@ -46,7 +51,13 @@ Two deployment models share one introspection engine:
 1. **Install the Hub** from the [latest release](https://github.com/DVSProductions/Keincheck/releases)
    (a self-updating [Velopack](https://velopack.io) app) — see [Platforms](#platforms) for
    which asset to grab.
-2. **Add the client** to your Avalonia app and give it a stable id:
+2. **Connect your AI client:** **Set up AI assistant** (top right of the hub window, or in its
+   tray menu) ▸ Claude Code, Claude Desktop, Kimi Code or All, then restart the AI client. This
+   registers a `keincheck-hub` MCP server that runs `keincheck-connect`, the stdio bridge that
+   ships with the hub, by its absolute path; the bridge starts the hub whenever it is not
+   running. It is not on your `PATH`, so for any other client, configure that absolute path — see
+   [Connect your AI client](https://github.com/DVSProductions/Keincheck/blob/main/docs/getting-started.md#4-connect-your-ai-client).
+3. **Add the client** to your app and give it a stable id. Avalonia, with `Keincheck.Avalonia`:
    ```csharp
    using Keincheck.Avalonia;   // Avalonia adapter package — supplies UseMcpClient
 
@@ -54,23 +65,24 @@ Two deployment models share one introspection engine:
        .UsePlatformDetect()
        .UseMcpClient(o => o.AppId = "myapp");   // connects to the hub over a named pipe
    ```
-3. **Point your MCP client at the stdio shim** — e.g. a project `.mcp.json`:
-   ```json
-   { "mcpServers": { "keincheck-hub": { "type": "stdio", "command": "keincheck-connect" } } }
-   ```
-   The shim ensures the hub is running and bridges stdio ↔ hub.
+   WPF, with `Keincheck.Wpf`: `this.UseKeincheckClient(o => o.AppId = "myapp");` in your
+   `App.OnStartup`. To ship Release builds without Keincheck in them, see
+   [Keep Keincheck out of Release builds](https://github.com/DVSProductions/Keincheck/blob/main/docs/getting-started.md#6-keep-keincheck-out-of-release-builds).
 4. **Drive it:** `hub_list_clients` → `hub_select_client("myapp#1")` → then the per-app
    tools (`list_windows`, `screenshot_window`, `set_property`, …) operate on your app.
 
 ## Quick start — embedded
 
 ```csharp
+using Keincheck;   // the Keincheck package: Kestrel in-process, Avalonia only
+
 AppBuilder.Configure<App>()
     .UsePlatformDetect()
     .UseMcpServer();          // MCP server on http://127.0.0.1:3001
 ```
 
-Point any MCP-capable client at `http://127.0.0.1:3001`.
+Point any MCP-capable client at `http://127.0.0.1:3001`. There is no authentication — any
+local process can drive the app — so keep it to development builds.
 
 ## Architecture (broker)
 
@@ -113,7 +125,10 @@ Apps on other machines attach over [mutual TLS](#remote) and are addressed as
 `get_logical_tree`, `get_visual_tree`, `query_controls`, `get_properties`, `get_property`,
 `get_data_context`, `get_text`, `get_binding_errors`, `hit_test`, `get_focused_element`,
 `screenshot_window`, `screenshot_control`, `set_property`, `automation_action`, `set_focus`,
-`wait_for`, `pointer` / `click_at`, `scroll_at`, `type_text`, `send_keys`.
+`wait_for`, `pointer` / `click_at`, `scroll_at`, `type_text`, `send_keys`, plus the
+model-oriented `get_semantic_tree`, `screenshot_marked` (a set-of-marks screenshot: numbered
+boxes over the interactive controls), `describe_screen` (the marked screenshot, its legend and
+a short semantic tree in one call), `wait_for_idle` and `keincheck_guide`.
 
 **Hub meta-tools** — always present, whichever app is active. Start with `hub_guide`, which
 returns the whole workflow as a document the model can read before touching anything.
@@ -164,8 +179,10 @@ knows about every app), and the hub keeps them out of each other's way:
   `appId` might hand you a colleague's copy.
 
 The tray window shows every connected agent and what each is driving, and each client row has
-a **Release** button that frees an app whose agent went away without releasing it. Set
-`EnforceWriteClaims = false` to turn the driving rule off entirely.
+a **Release** button that frees an app whose agent went away without releasing it. A claim left
+unused for 15 minutes can also be taken over by another agent's mutating call. The rule itself
+is `HubOptions.EnforceWriteClaims`; the released hub has no flag or setting for it, so turning
+it off means building the hub yourself.
 
 #### Upgrading from 0.11
 
@@ -253,8 +270,13 @@ hub for you:
 ```
 
 It writes to `obj/` (never the source tree), embeds the result as the
-`Keincheck.Remote.Credential` resource, reuses the existing one until it nears expiry, and
-**warns rather than failing** when there is no hub — a build machine without one must not break.
+`Keincheck.Remote.Credential` resource, which `RemoteChannelConnector.FromCredential()` reads,
+reuses the existing one until it nears expiry, and **warns rather than failing** when there is
+no hub — a build machine without one must not break. It finds the hub at its default install
+location on Windows, macOS and Linux (listed in
+[Remote and browser apps](https://github.com/DVSProductions/Keincheck/blob/main/docs/getting-started.md#remote-and-browser-apps));
+anywhere else, set `KeincheckHubExe` (or `KEINCHECK_HUB_EXE`). `KeincheckRemoteTarget` defaults
+to the build machine's name (0.13.0 left it empty off Windows, so enrollment failed there).
 
 **(c) Ask once yourself, then point the build at it.** The CI case: get a credential with (a),
 store it as a secret, and hand the build the path.
@@ -265,9 +287,9 @@ store it as a secret, and hand the build the path.
 </PropertyGroup>
 ```
 
-`KEINCHECK_REMOTE_FILE` works too. **(c) always wins over (b)** — if you supplied a credential
-the build will never quietly mint a different one — and a supplied path that does not exist is
-a hard error rather than a silent fallback.
+In a build with `KeincheckRemoteEnroll` on, `KEINCHECK_REMOTE_FILE` works too. **(c) always
+wins over (b)** — if you supplied a credential the build will never quietly mint a different
+one — and a supplied path that does not exist is a hard error rather than a silent fallback.
 
 Never commit a credential. Build-issued ones default to 90 days, hand-issued to 365.
 
@@ -280,15 +302,18 @@ builder.UseMcpClient(o =>
     o.AppId = "myapp";
     o.Log = msg => Console.Error.WriteLine($"[keincheck] {msg}");
 
-    // Returns null when neither KEINCHECK_REMOTE_FILE nor KEINCHECK_REMOTE is set, so the
-    // same build still uses the local pipe on a developer's desk.
-    o.Connector = RemoteChannelConnector.FromEnvironment();
+    // KEINCHECK_REMOTE_FILE / KEINCHECK_REMOTE, else a credential the build embedded; null
+    // when there is neither, so the same build still uses the local pipe on a developer's desk.
+    o.Connector = RemoteChannelConnector.FromCredential();
 });
 ```
 
-Set `KEINCHECK_REMOTE` (the bundle) or `KEINCHECK_REMOTE_FILE` (a path to it) on the target
-machine. Setting `o.Log` is worth doing: without it a failed attach reports only to
-`Debug.WriteLine`, which a Release build compiles out.
+With (a), set `KEINCHECK_REMOTE` (the bundle) or `KEINCHECK_REMOTE_FILE` (a path to it) on the
+target machine; with (b) or (c) the credential is already in the app. Setting `o.Log` is worth
+doing: without it a failed attach reports only to `Debug.WriteLine`, which a Release build
+compiles out. If the project that embeds the credential is a library rather than the
+executable, call `FromCredential()` from that library, or pass its assembly:
+`RemoteChannelConnector.FromCredential(typeof(App).Assembly)`.
 
 **4. Give the client a route to the hub.** Either bind the hub to a reachable address:
 
@@ -343,7 +368,7 @@ protects the hub — but it is always an explicit choice, and you will need a fi
 
 | Symptom | Cause |
 |---|---|
-| The app never appears in `hub_list_clients`, and says nothing | No credential. `RemoteChannelConnector.FromEnvironment()` returned null, so it silently used the local pipe instead. Set `KEINCHECK_REMOTE_FILE`, and set `o.Log` so the client can tell you. |
+| The app never appears in `hub_list_clients`, and says nothing | No credential reached the connector. `RemoteChannelConnector.FromCredential()` found neither `KEINCHECK_REMOTE_FILE` / `KEINCHECK_REMOTE` nor an embedded credential, returned null, and the app used the local pipe instead. If the build embedded it in a library, pass that assembly (step 3). Set `o.Log` so the client can tell you. |
 | *"the remote credential … expired"* | Re-issue with `hub_remote_issue`. The client stops rather than retrying, on purpose — a doomed reconnect loop would handshake every few seconds forever. |
 | *"The hub refused the session (revoked)"* | That credential was revoked, or was issued by a different hub. Issue a fresh one. |
 | *"No Keincheck hub reachable at …"* | Nothing is listening at that address. Check `hub_remote_status` for `boundEndpoint`, and remember `hub_remote_enable` only takes effect on a new port after the listener rebinds. |
@@ -369,6 +394,7 @@ every attach, detach and authentication failure with its reason.
 | `Keincheck` | net8.0 | Embedded all-in-one server (`UseMcpServer`) — Core + the Avalonia adapter |
 | `samples/Keincheck.Demo` | net10.0 | Demo Avalonia app wired as a client |
 | `samples/Keincheck.Wpf.Demo` | net8.0-windows | The same demo surface on WPF, exercising the WPF adapter |
+| `samples/Keincheck.Browser.Demo` | net10.0-browser | A WebAssembly Avalonia app on the WebSocket transport; not in the solution, because it needs the wasm workload — see its [README](https://github.com/DVSProductions/Keincheck/blob/main/samples/Keincheck.Browser.Demo/README.md) |
 | `tests/*` | net8.0 / net10.0 | xUnit + Avalonia.Headless, plus an out-of-process end-to-end suite — see [`docs/ci.md`](https://github.com/DVSProductions/Keincheck/blob/main/docs/ci.md) |
 
 The engine is **framework-free**: `Keincheck.Core` knows nothing about any UI toolkit and
@@ -378,7 +404,7 @@ framework plugs in by implementing that seam in its own adapter package (as
 changes required.
 
 Libraries target **net8.0** for broad compatibility; the desktop/test apps target
-**net10.0** with `<RollForward>Major</RollForward>`. Design notes live in [`docs/`](https://github.com/DVSProductions/Keincheck/tree/main/docs).
+**net10.0** with `<RollForward>Major</RollForward>`. Design notes live in [`docs/`](https://github.com/DVSProductions/Keincheck/tree/main/docs), beside the user guide, [`docs/getting-started.md`](https://github.com/DVSProductions/Keincheck/blob/main/docs/getting-started.md).
 
 ## Platforms
 
@@ -388,9 +414,47 @@ transport, the engine, the Avalonia adapter, the remote listener — is portable
 
 | | Hub | Release asset | Notes |
 |---|---|---|---|
-| **Windows** x64 | ✅ | `…-win-Setup.exe` | Starts at login via the per-user `Run` key |
-| **Linux** x64 | ✅ | `…-linux-*.AppImage` | `chmod +x` and run. Autostart via an XDG `.desktop` entry |
-| **macOS** arm64 / x64 | ✅ | `…-osx-arm64-*` / `…-osx-x64-*` | Ad-hoc signed, **not notarized** — see below. Autostart via a `LaunchAgent` |
+| **Windows** x64 | ✅ | `Keincheck.Hub-win-Setup.exe` | Per-user install under `%LOCALAPPDATA%\Keincheck.Hub`. Starts at login via the per-user `Run` key |
+| **Linux** x64 | ✅ | `Keincheck.Hub.AppImage` | Keep it somewhere permanent, `chmod +x` and run. Autostart via an XDG `.desktop` entry |
+| **macOS** arm64 / x64 | ✅ | `Keincheck.Hub-osx-arm64-Setup.pkg` / `Keincheck.Hub-osx-x64-Setup.pkg` | Installs `/Applications/Keincheck Hub.app`. Ad-hoc signed, **not notarized** — see below. Autostart via a `LaunchAgent` |
+
+Windows and macOS also have a `-Portable.zip`. Every build carries `keincheck-connect`, the stdio
+bridge an AI client starts, next to the hub executable; on Linux the hub also copies it to
+`~/.local/share/Keincheck/bin/`, which outlives the AppImage's temporary mount. The hub's
+**Set up AI assistant** menu, in its window and its tray, registers it with Claude Code, Claude
+Desktop and Kimi Code. Login autostart can be turned off from the tray (**Start hub at login**)
+at no cost, since the bridge starts the hub on demand.
+
+### Platform notes
+
+**macOS first launch.** The builds are ad-hoc signed (which is what Apple Silicon requires to
+run at all) but not notarized, which needs a paid Apple Developer ID. macOS therefore blocks
+the first launch with *"cannot be opened because Apple cannot check it for malicious
+software"*. Clear it once via **System Settings → Privacy & Security → Open Anyway**. Nothing
+else about the app is different.
+
+**Linux runtime dependencies.** A self-contained publish carries the .NET runtime but *not*
+system libraries. Avalonia's X11 backend dlopens the X11 session-management libs during
+startup, so a machine without them dies at launch with
+`DllNotFoundException: Unable to load shared library 'libICE.so.6'`. Every real desktop
+environment already pulls these in; minimal images, containers and WSL often do not:
+
+```sh
+sudo apt-get install libice6 libsm6 libx11-6 libxext6 libxrandr2 libxi6 libxcursor1 libfontconfig1
+# Fedora/RHEL: sudo dnf install libICE libSM libX11 libXext libXrandr libXi libXcursor fontconfig
+```
+
+**Linux and the system tray.** The hub is a tray daemon, and Linux is the one platform with no
+guaranteed tray — a stock GNOME session has no StatusNotifierItem host, so a tray-only hub
+there would be a process you can neither open nor quit. The hub therefore **starts with its
+window open on Linux**, and closing that window quits it. If your desktop does have a working
+tray (KDE, XFCE, Cinnamon, MATE, or GNOME with the AppIndicator extension), tick
+**Start hidden in tray** in the tray menu and it behaves like the Windows/macOS builds.
+
+One caveat that is not a portability limit but is worth knowing: on Unix there is no way to
+restrict access to a named mutex, so on a shared machine another local user can hold the hub's
+single-instance mutex and make it decline to start. That is denial of service only — the
+control pipe stays `CurrentUserOnly`, so no data is reachable.
 
 ### Package support
 
@@ -425,23 +489,34 @@ the pipe connector nor `Keincheck.Remote` can reach the hub from WebAssembly. Wh
 is the browser's own WebSocket API. Point the client at it:
 
 ```csharp
+using Avalonia;
 using Keincheck.Avalonia;
 using Keincheck.Client;
 
-AppBuilder.Configure<App>()
-    .UseMcpClient(o =>
+var builder = AppBuilder.Configure<App>();
+
+// Null when the build embedded no credential and KEINCHECK_WEBSOCKET is unset. Only wire the
+// client when there is one: with no connector it falls back to the named pipe, which a
+// browser does not have.
+var connector = WebSocketChannelConnector.FromCredential();
+if (connector is not null)
+{
+    builder = builder.UseMcpClient(o =>
     {
         o.AppId = "myapp";
-        o.Connector = WebSocketChannelConnector.FromCredential();
+        o.Connector = connector;
     });
+}
 ```
 
 Everything above the socket is unchanged — the session is the same `PipeChannel`, the same
 framing, the same register handshake. Only the bytes travel differently.
 
 **Bound at build time.** `FromCredential()` reads a credential the build embedded, so the app
-attaches to the hub it was compiled against and no other. Opt in exactly as
-`Keincheck.Remote` does:
+attaches to the hub it was compiled against and no other. Opt in much as `Keincheck.Remote`
+does; the enrollment targets ship in `Keincheck.Client` and reach the app through its
+`Keincheck.Avalonia` reference. (0.13.0 needs a direct `Keincheck.Client` reference for that,
+or the properties below are silently ignored.)
 
 ```xml
 <PropertyGroup>
@@ -485,7 +560,7 @@ hub gates the endpoint on two things, both required:
 
 The endpoint answers `404` until something turns it on, so a hub that has never been asked for
 it is indistinguishable from one that has no such feature. A web-app build can turn it on for a
-loopback origin (see below); anything else takes a deliberate act.
+loopback origin (see above); anything else takes a deliberate act.
 
 **An embedded token is not a secret in a browser.** WebAssembly assemblies are downloaded to
 every visitor, so anyone who can load the page can read the token out — unlike a desktop app's
@@ -501,35 +576,6 @@ any non-loopback host rather than sending your UI tree and screenshots in the cl
 
 For a browser on a *different* machine, put a relay in front: browser → `wss://` → relay →
 existing mutual TLS → hub. The client code above does not change; only what terminates it does.
-
-One caveat that is not a portability limit but is worth knowing: on Unix there is no way to
-restrict access to a named mutex, so on a shared machine another local user can hold the hub's
-single-instance mutex and make it decline to start. That is denial of service only — the
-control pipe stays `CurrentUserOnly`, so no data is reachable.
-
-**macOS first launch.** The builds are ad-hoc signed (which is what Apple Silicon requires to
-run at all) but not notarized, which needs a paid Apple Developer ID. macOS therefore blocks
-the first launch with *"cannot be opened because Apple cannot check it for malicious
-software"*. Clear it once via **System Settings → Privacy & Security → Open Anyway**. Nothing
-else about the app is different.
-
-**Linux runtime dependencies.** A self-contained publish carries the .NET runtime but *not*
-system libraries. Avalonia's X11 backend dlopens the X11 session-management libs during
-startup, so a machine without them dies at launch with
-`DllNotFoundException: Unable to load shared library 'libICE.so.6'`. Every real desktop
-environment already pulls these in; minimal images, containers and WSL often do not:
-
-```sh
-sudo apt-get install libice6 libsm6 libx11-6 libxext6 libxrandr2 libxi6 libxcursor1 libfontconfig1
-# Fedora/RHEL: sudo dnf install libICE libSM libX11 libXext libXrandr libXi libXcursor fontconfig
-```
-
-**Linux and the system tray.** The hub is a tray daemon, and Linux is the one platform with no
-guaranteed tray — a stock GNOME session has no StatusNotifierItem host, so a tray-only hub
-there would be a process you can neither open nor quit. The hub therefore **starts with its
-window open on Linux**, and closing that window quits it. If your desktop does have a working
-tray (KDE, XFCE, Cinnamon, MATE, or GNOME with the AppIndicator extension), tick
-**Start hidden in tray** in the tray menu and it behaves like the Windows/macOS builds.
 
 ## Build & test
 
