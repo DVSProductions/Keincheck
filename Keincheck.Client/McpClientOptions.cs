@@ -30,10 +30,30 @@ public sealed class McpClientOptions
     /// How the client reaches the hub. Null (the default) means the local named pipe.
     /// </summary>
     /// <remarks>
-    /// Set this to attach to a hub on <i>another machine</i>. The implementation lives in the
-    /// separate <c>Keincheck.Remote</c> package — install it and call its <c>UseRemote(...)</c>
-    /// extension. Keeping it out of this assembly is the point: an app that never references
-    /// that package links no socket or TLS code, so it simply cannot be reached remotely.
+    /// <para>
+    /// Two other transports ship. Each is built by a factory that reads the credential the app
+    /// was given (from the environment, else the one its build embedded) and returns null when
+    /// there is none, so assigning the result keeps the local pipe as the fallback:
+    /// </para>
+    /// <list type="bullet">
+    ///   <item><c>RemoteChannelConnector.FromCredential()</c>, from the separate
+    ///   <c>Keincheck.Remote</c> package, attaches to a hub on <i>another machine</i> over mutual
+    ///   TLS. Keeping it out of this assembly is the point: an app that never references that
+    ///   package links no socket or TLS code, so it cannot be reached remotely.</item>
+    ///   <item><see cref="WebSocketChannelConnector.FromCredential"/> attaches over a WebSocket,
+    ///   for a browser-hosted app, which has no named pipes.</item>
+    /// </list>
+    /// <code>
+    /// builder.UseMcpClient(o =>
+    /// {
+    ///     o.AppId = "myapp";
+    ///     o.Connector = RemoteChannelConnector.FromCredential();
+    /// });
+    /// </code>
+    /// <para>
+    /// Build the connector once, as above: the client reuses it for every reconnect and does not
+    /// dispose it.
+    /// </para>
     /// </remarks>
     public Keincheck.Protocol.IChannelConnector? Connector { get; set; }
 

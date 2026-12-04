@@ -8,6 +8,7 @@ namespace Keincheck.Remote.Tests;
 /// Tests for the enrollment bundle — the single opaque string a hub issues and an app bakes
 /// in, drops in a file, or sets as an environment variable.
 /// </summary>
+[Collection(ProcessEnvironment.Name)]
 public sealed class RemoteCredentialTests
 {
     [Fact]
