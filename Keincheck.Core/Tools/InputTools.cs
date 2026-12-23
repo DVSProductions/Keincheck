@@ -148,7 +148,8 @@ public static class InputTools
         IUiDispatcher dispatcher,
         [Description("The literal text to type.")] string text,
         [Description("Optional control handle to focus before typing.")] string? handle = null,
-        [Description("Optional selector (first match) to focus before typing.")] string? selector = null)
+        [Description("Optional selector (first match) to focus before typing.")] string? selector = null,
+        [Description("Explicitly allow typing into a hidden control. Disabled by default.")] bool allowHidden = false)
     {
         if (text is null)
             return Fail("text was null.");
@@ -159,15 +160,36 @@ public static class InputTools
             if (error is not null)
                 return Fail(error);
 
+            var focusTarget = target;
+            if (focusTarget is null)
+            {
+                var topLevel = ui.EnumerateRoots().FirstOrDefault(ui.IsActiveWindow);
+                focusTarget = topLevel is null ? null : ui.GetFocusedElement(topLevel);
+            }
+
+            if (focusTarget is null)
+                return Fail("no focused element to receive text input (focus a control via handle/selector first).");
+            if (!allowHidden && !ui.IsEffectivelyVisible(focusTarget))
+                return Fail("refusing to type into a control that is not effectively visible; set allowHidden=true to opt in.");
+            if (!ui.IsEffectivelyEnabled(focusTarget))
+                return Fail("refusing to type into a control that is not effectively enabled.");
+
+            var valueBefore = ui.TryReadProperty(focusTarget, "Text", out var before) ? before : null;
             var sink = ui.SendText(target, text);
             if (sink is null)
-                return Fail("no focused element to receive text input (focus a control via handle/selector first).");
+                return Fail("no focused element to receive text input.");
 
+            var top = ui.GetTopLevel(sink);
+            var actualFocused = top is null ? null : ui.GetFocusedElement(top);
+            var valueAfter = ui.TryReadProperty(sink, "Text", out var after) ? after : null;
             return Ok(new
             {
                 text,
                 target = registry.Assign(sink),
                 targetType = ui.GetTypeName(sink),
+                isFocused = ReferenceEquals(actualFocused, sink),
+                valueBefore,
+                valueAfter,
             });
         });
     }
