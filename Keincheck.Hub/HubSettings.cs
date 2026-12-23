@@ -31,6 +31,9 @@ public sealed class HubSettings
     /// </summary>
     public bool StartAtLogin { get; private set; } = true;
 
+    /// <summary>界面语言（en 或 zh-CN）；null 表示按系统语言选择。</summary>
+    public string? Language { get; private set; }
+
     /// <summary>
     /// Whether the hub starts as a pure tray daemon (no window) rather than opening its
     /// window on launch.
@@ -91,6 +94,18 @@ public sealed class HubSettings
         }
     }
 
+    /// <summary>设置界面语言并立即持久化。</summary>
+    public void SetLanguage(string? value)
+    {
+        lock (_gate)
+        {
+            if (Language == value)
+                return;
+            Language = value;
+            Save();
+        }
+    }
+
     private void Load()
     {
         try
@@ -105,6 +120,7 @@ public sealed class HubSettings
             {
                 StartAtLogin = dto.StartAtLogin;
                 StartInTrayOnly = dto.StartInTrayOnly;
+                Language = dto.Language;
             }
         }
         catch
@@ -118,7 +134,7 @@ public sealed class HubSettings
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-            var dto = new Dto { StartAtLogin = StartAtLogin, StartInTrayOnly = StartInTrayOnly };
+            var dto = new Dto { StartAtLogin = StartAtLogin, StartInTrayOnly = StartInTrayOnly, Language = Language };
             File.WriteAllText(_path, JsonSerializer.Serialize(dto, s_json));
         }
         catch
@@ -131,5 +147,6 @@ public sealed class HubSettings
     {
         public bool StartAtLogin { get; set; } = true;
         public bool StartInTrayOnly { get; set; } = DefaultTrayOnly;
+        public string? Language { get; set; }
     }
 }

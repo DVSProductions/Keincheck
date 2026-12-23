@@ -23,7 +23,7 @@ public sealed partial class HubWindow
     {
         var window = new Window
         {
-            Title = "Keincheck Hub — remote access",
+            Title = HubTheme.T("Keincheck Hub — remote access"),
             Width = 680,
             Height = 600,
             MinWidth = 520,
@@ -45,19 +45,19 @@ public sealed partial class HubWindow
         };
         heading.Children.Add(HubTheme.Text("Remote access", "heading"));
         var state = HubTheme.Chip(string.Empty, string.Empty);
-        AutomationProperties.SetName(state, "Listener state");
+        AutomationProperties.SetName(state, HubTheme.T("Listener state"));
         Grid.SetColumn(state, 1);
         heading.Children.Add(state);
         Grid.SetRow(heading, 0);
         root.Children.Add(heading);
 
         // --- explanation ----------------------------------------------------
-        var blurb = HubTheme.Text(
+        var blurb = HubTheme.Text(HubTheme.T(
             "A remote client authenticates with a certificate issued here, and verifies this hub "
             + "against the same authority. Opening the listener grants nothing on its own — a client "
             + "also needs a credential. Remote clients start read-only and are never selected "
             + "automatically. A leaked credential can be revoked below; it stops working on the "
-            + "client's next connection.", "meta");
+            + "client's next connection."), "meta");
         blurb.TextWrapping = TextWrapping.Wrap;
         blurb.MaxWidth = 600; // a readable measure, not the full window width
         blurb.HorizontalAlignment = HorizontalAlignment.Left;
@@ -70,7 +70,7 @@ public sealed partial class HubWindow
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, HubTheme.S2, 0, 0),
         };
-        AutomationProperties.SetName(status, "Remote access status");
+        AutomationProperties.SetName(status, HubTheme.T("Remote access status"));
 
         var credentials = new ListBox
         {
@@ -80,11 +80,11 @@ public sealed partial class HubWindow
         credentials.Classes.Add("rows");
         credentials.Classes.Add("selectable");
         Grid.SetIsSharedSizeScope(credentials, true); // hosts and states line up as columns
-        AutomationProperties.SetName(credentials, "Issued credentials");
+        AutomationProperties.SetName(credentials, HubTheme.T("Issued credentials"));
 
-        var noCredentials = EmptyState(
-            "No credentials issued",
-            "Issue one for each machine that should connect. Each one is listed here and can be revoked.");
+        var noCredentials = HubWindow.EmptyState(
+            HubTheme.T("No credentials issued"),
+            HubTheme.T("Issue one for each machine that should connect. Each one is listed here and can be revoked."));
 
         // Newly-issued bundles land here rather than on the clipboard: the operator can see
         // exactly what they are about to hand over, and select it themselves.
@@ -98,24 +98,25 @@ public sealed partial class HubWindow
             Height = 72,
             IsVisible = false,
             Margin = new Thickness(0, 0, 0, HubTheme.S3),
-            PlaceholderText = "an issued credential appears here",
+            PlaceholderText = HubTheme.T("an issued credential appears here"),
         };
-        AutomationProperties.SetName(bundleBox, "Issued credential");
+        AutomationProperties.SetName(bundleBox, HubTheme.T("Issued credential"));
 
         void Refresh()
         {
             var settings = remote.Store.Settings;
             status.Text = remote.IsListening
-                ? $"Accepting remote clients on {remote.BoundEndpoint}."
+                ? HubStrings.Format("Accepting remote clients on {0}.", remote.BoundEndpoint)
                 : settings.Enabled
-                    ? "Remote access is enabled but the listener is not running."
-                    : "Remote access is OFF. No socket is open and no client can attach.";
+                    ? HubTheme.T("Remote access is enabled but the listener is not running.")
+                    : HubTheme.T("Remote access is OFF. No socket is open and no client can attach.");
 
             // The same three states as the sentence, as a word you can read from across the
             // room. The word, not the colour, is the information.
             var (word, tone) = remote.IsListening ? ("Listening", "ok")
                 : settings.Enabled ? ("Not running", "warn")
                 : ("Off", string.Empty);
+            word = HubTheme.T(word);
             ((TextBlock)state.Child!).Text = word;
             state.Classes.Set("ok", tone == "ok");
             state.Classes.Set("warn", tone == "warn");
@@ -132,10 +133,8 @@ public sealed partial class HubWindow
             PlaceholderText = "127.0.0.1",
             Text = remote.Store.Settings.BindAddress,
         };
-        ToolTip.SetTip(bindBox,
-            "127.0.0.1 is reachable only through an SSH tunnel or another forwarder. "
-            + "A specific interface address or 0.0.0.0 exposes the port on the network, "
-            + "where the client certificate is the only barrier.");
+        ToolTip.SetTip(bindBox, HubTheme.T(
+            "127.0.0.1 is reachable only through an SSH tunnel or another forwarder. A specific interface address or 0.0.0.0 exposes the port on the network, where the client certificate is the only barrier."));
 
         var portBox = new TextBox
         {
@@ -144,18 +143,18 @@ public sealed partial class HubWindow
             Text = remote.Store.Settings.Port.ToString(),
         };
 
-        var enable = new Button { Content = "Enable", VerticalAlignment = VerticalAlignment.Bottom };
+        var enable = new Button { Content = HubTheme.T("Enable"), VerticalAlignment = VerticalAlignment.Bottom };
         enable.Classes.Add("accent");
         enable.Click += async (_, _) =>
         {
             if (!System.Net.IPAddress.TryParse(bindBox.Text, out _))
             {
-                status.Text = $"'{bindBox.Text}' is not a valid IP address.";
+                status.Text = HubStrings.Format("'{0}' is not a valid IP address.", bindBox.Text);
                 return;
             }
             if (!int.TryParse(portBox.Text, out var port) || port is <= 0 or > 65535)
             {
-                status.Text = $"'{portBox.Text}' is not a valid port.";
+                status.Text = HubStrings.Format("'{0}' is not a valid port.", portBox.Text);
                 return;
             }
 
@@ -166,12 +165,12 @@ public sealed partial class HubWindow
             }
             catch (Exception ex)
             {
-                status.Text = $"Could not enable remote access: {ex.Message}";
+                status.Text = HubStrings.Format("Could not enable remote access: {0}", ex.Message);
                 return;
             }
             Refresh();
         };
-        var disable = new Button { Content = "Disable", VerticalAlignment = VerticalAlignment.Bottom };
+        var disable = new Button { Content = HubTheme.T("Disable"), VerticalAlignment = VerticalAlignment.Bottom };
         disable.Click += async (_, _) => { await remote.DisableAsync(); Refresh(); };
 
         var listenerControls = new WrapPanel();
@@ -190,13 +189,12 @@ public sealed partial class HubWindow
         var targetBox = new TextBox
         {
             Width = 200,
-            PlaceholderText = "e.g. ci-runner",
+            PlaceholderText = HubTheme.T("e.g. ci-runner"),
         };
-        ToolTip.SetTip(targetBox,
-            "Becomes the '@host' in that client's id, e.g. myapp@MACHINENAME. "
-            + "Letters, digits, '.', '-' and '_' only.");
+        ToolTip.SetTip(targetBox, HubTheme.T(
+            "Becomes the '@host' in that client's id, e.g. myapp@MACHINENAME. Letters, digits, '.', '-' and '_' only."));
 
-        var issue = new Button { Content = "Issue credential", VerticalAlignment = VerticalAlignment.Bottom };
+        var issue = new Button { Content = HubTheme.T("Issue credential"), VerticalAlignment = VerticalAlignment.Bottom };
         issue.Click += (_, _) =>
         {
             try
@@ -205,10 +203,9 @@ public sealed partial class HubWindow
                 Refresh();
                 bundleBox.Text = bundle;
                 bundleBox.IsVisible = true;
-                status.Text =
-                    $"Issued a credential for '{record.Host}', valid until {record.NotAfter:yyyy-MM-dd}. "
-                    + "This is a SECRET — anything holding it can attach to this hub as that machine. "
-                    + "Set it as KEINCHECK_REMOTE on the target, or revoke it below if it leaks.";
+                status.Text = HubStrings.Format(
+                    "Issued a credential for '{0}', valid until {1}. This is a SECRET — anything holding it can attach to this hub as that machine. Set it as KEINCHECK_REMOTE on the target, or revoke it below if it leaks.",
+                    record.Host, record.NotAfter.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
             }
             catch (Exception ex)
             {
@@ -217,7 +214,7 @@ public sealed partial class HubWindow
             }
         };
 
-        var revoke = new Button { Content = "Revoke selected", VerticalAlignment = VerticalAlignment.Bottom };
+        var revoke = new Button { Content = HubTheme.T("Revoke selected"), VerticalAlignment = VerticalAlignment.Bottom };
         revoke.Click += (_, _) =>
         {
             // The serial is the stable revocation key.
@@ -226,8 +223,8 @@ public sealed partial class HubWindow
 
             var serial = selected.Serial;
             status.Text = remote.Revoke(serial)
-                ? $"Revoked {serial}. It stops working on that client's next connection."
-                : $"{serial} is already revoked or unknown.";
+                ? HubStrings.Format("Revoked {0}. It stops working on that client's next connection.", serial)
+                : HubStrings.Format("{0} is already revoked or unknown.", serial);
             Refresh();
         };
 
@@ -315,12 +312,13 @@ public sealed partial class HubWindow
             if (grid.DataContext is not IssuedCredential c)
                 return;
             var (word, tone) = c.Revoked ? ("Revoked", "danger") : c.IsUsable ? ("Valid", "ok") : ("Expired", string.Empty);
+            word = HubTheme.T(word);
             ((TextBlock)chip.Child!).Text = word;
             chip.Classes.Set("ok", tone == "ok");
             chip.Classes.Set("danger", tone == "danger");
             var note = string.IsNullOrEmpty(c.Note) ? string.Empty : $" — {c.Note}";
-            details.Text = $"until {c.NotAfter:yyyy-MM-dd} · via {c.IssuedVia}{note}";
-            ToolTip.SetTip(grid, $"Serial {c.Serial}, issued {c.IssuedUtc:yyyy-MM-dd} via {c.IssuedVia}{note}");
+            details.Text = HubStrings.Format("until {0} · via {1}{2}", c.NotAfter.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), c.IssuedVia, note);
+            ToolTip.SetTip(grid, HubStrings.Format("Serial {0}, issued {1} via {2}{3}", c.Serial, c.IssuedUtc.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), c.IssuedVia, note));
         };
 
         // The selected row also gets an accent edge, so which credential "Revoke selected"

@@ -31,6 +31,7 @@ namespace Keincheck.Hub;
 /// </remarks>
 internal static class HubTheme
 {
+    public static string T(string text) => HubStrings.Get(text);
     // ------------------------------------------------------------------ type ramp
 
     /// <summary>Chips and fine print.</summary>
@@ -367,7 +368,7 @@ internal static class HubTheme
     /// <summary>A text block with the given style classes.</summary>
     public static TextBlock Text(string? text, params string[] classes)
     {
-        var block = new TextBlock { Text = text };
+        var block = new TextBlock { Text = text is null ? null : T(text) };
         foreach (var c in classes)
             block.Classes.Add(c);
         return block;
@@ -376,7 +377,7 @@ internal static class HubTheme
     /// <summary>A chip: a short state word on a tint. <paramref name="tone"/> picks the colour.</summary>
     public static Border Chip(string text, string tone)
     {
-        var chip = new Border { Child = new TextBlock { Text = text } };
+        var chip = new Border { Child = new TextBlock { Text = text.Length == 0 ? text : T(text) } };
         chip.Classes.Add("chip");
         foreach (var t in tone.Split(' ', StringSplitOptions.RemoveEmptyEntries))
             chip.Classes.Add(t);

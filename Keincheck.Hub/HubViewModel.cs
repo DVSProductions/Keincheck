@@ -80,17 +80,19 @@ public sealed class ClientRow : INotifyPropertyChanged
     {
         get
         {
-            var state = _info.IsConnected ? "connected" : "offline";
-            var ro = _info.ReadOnly ? " · read-only" : string.Empty;
-            var active = _isActive ? " · ACTIVE" : string.Empty;
+            var state = HubTheme.T(_info.IsConnected ? "connected" : "offline");
+            var ro = _info.ReadOnly ? " · " + HubTheme.T("read-only") : string.Empty;
+            var active = _isActive ? " · " + HubTheme.T("ACTIVE") : string.Empty;
             var pid = _info.ProcessId > 0 && !_info.IsRemote ? $" · pid {_info.ProcessId}" : string.Empty;
             // Say "remote" outright. The operator needs to know at a glance that a line in
             // this list represents a machine that is not in front of them.
-            var where = _info.IsRemote ? " · REMOTE" : string.Empty;
-            var driver = _claimedBy is { Length: > 0 } who ? $" · driven by {who}" : string.Empty;
+            var where = _info.IsRemote ? " · " + HubTheme.T("REMOTE") : string.Empty;
+            var driver = _claimedBy is { Length: > 0 } who ? " · " + HubStrings.Format("Driven by {0}", who) : string.Empty;
             return $"{state}{where}{pid} · {_info.Tools.Count} tools{ro}{active}{driver}";
         }
     }
+
+    internal void RefreshLocalizedText() => Raise(nameof(StatusLine));
 
     private void RaiseAll()
     {
@@ -162,7 +164,7 @@ public sealed class HubViewModel : INotifyPropertyChanged, IDisposable
     /// </summary>
     public string DrivingText
     {
-        get => _drivingText ?? "No AI agent connected.";
+        get => _drivingText ?? HubTheme.T("No AI agent connected.");
         private set { _drivingText = value; Raise(nameof(DrivingText)); }
     }
 
@@ -217,6 +219,13 @@ public sealed class HubViewModel : INotifyPropertyChanged, IDisposable
 
     /// <summary>Toggles a client's read-only flag.</summary>
     public void SetReadOnly(string clientId, bool readOnly) => _broker.SetReadOnly(clientId, readOnly);
+
+    internal void RefreshLocalizedText()
+    {
+        foreach (var row in Clients)
+            row.RefreshLocalizedText();
+        UpdateDriving();
+    }
 
     // ---- broker -> UI ----------------------------------------------------
 
@@ -275,14 +284,14 @@ public sealed class HubViewModel : INotifyPropertyChanged, IDisposable
         {
             var fallbackId = _broker.DefaultClientId;
             DrivingText = fallbackId is null
-                ? "No active client — the AI sees only the hub meta-tools."
-                : $"AI target: {Clients.FirstOrDefault(c => c.ClientId == fallbackId)?.Display ?? fallbackId}";
+                ? HubTheme.T("No active client — the AI sees only the hub meta-tools.")
+                : HubStrings.Format("AI target: {0}", Clients.FirstOrDefault(c => c.ClientId == fallbackId)?.Display ?? fallbackId);
             return;
         }
 
         if (sessions.Count == 0)
         {
-            DrivingText = "No AI agent connected.";
+            DrivingText = HubTheme.T("No AI agent connected.");
             return;
         }
 
