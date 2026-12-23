@@ -50,7 +50,7 @@ internal static class AgentSetupUi
             list.Children.Add(line);
         }
 
-        var window = NewDialog("Keincheck — AI client setup", "AI client setup", out var body, out var buttons);
+        var window = NewDialog(HubTheme.T("Keincheck — AI client setup"), HubTheme.T("AI client setup"), out var body, out var buttons);
         body.Children.Add(list);
         if (results.Any(r => r.Outcome is ConfigOutcome.Added or ConfigOutcome.Updated))
         {
@@ -75,18 +75,18 @@ internal static class AgentSetupUi
     /// </summary>
     public static void ShowFirstRunOffer(string connectExe, Action onClosed)
     {
-        var intro = HubTheme.Text(
+        var intro = HubTheme.Text(HubTheme.T(
             "Keincheck can add a \"keincheck-hub\" MCP server to Claude Code, Claude Desktop, and " +
             "Kimi Code so an AI assistant can inspect and operate apps connected to this hub. You " +
-            "can always do this later from the hub window or the tray menu.");
+            "can always do this later from the hub window or the tray menu."));
         intro.TextWrapping = TextWrapping.Wrap;
 
-        var setup = DialogButton("Set up Claude + Kimi Code", primary: true);
+        var setup = DialogButton(HubTheme.T("Set up Claude + Kimi Code"), primary: true);
         // Neither button is the default or the cancel button: this offer is shown once, so
         // a stray Enter or Escape must not decide it (closing the window leaves it for later).
-        var notNow = DialogButton("Not now", primary: false);
+        var notNow = DialogButton(HubTheme.T("Not now"), primary: false);
 
-        var window = NewDialog("Keincheck", "Let an AI assistant drive your apps?", out var body, out var buttons);
+        var window = NewDialog("Keincheck", HubTheme.T("Let an AI assistant drive your apps?"), out var body, out var buttons);
         body.Children.Add(intro);
         buttons.Children.Add(notNow);
         buttons.Children.Add(setup);
@@ -113,7 +113,7 @@ internal static class AgentSetupUi
         var text = HubTheme.Text(body);
         text.TextWrapping = TextWrapping.Wrap;
 
-        var window = NewDialog(title, heading: null, out var content, out var buttons);
+        var window = NewDialog(HubTheme.T(title), heading: null, out var content, out var buttons);
         content.Children.Add(text);
 
         var close = DialogButton("Close", primary: true);

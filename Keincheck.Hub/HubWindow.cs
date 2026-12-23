@@ -130,8 +130,8 @@ public sealed partial class HubWindow : Window
             Cursor = new Cursor(StandardCursorType.SizeNorthSouth),
             Background = Brushes.Transparent, // the whole row is grabbable, not just the line
         };
-        ToolTip.SetTip(splitter, "Drag to resize the audit log");
-        AutomationProperties.SetName(splitter, "Resize the audit log");
+        ToolTip.SetTip(splitter, HubTheme.T("Drag to resize the audit log"));
+        AutomationProperties.SetName(splitter, HubTheme.T("Resize the audit log"));
 
         // The line is drawn by elements sharing the row, not by the splitter. Setting the
         // splitter's own Background did not render, and replacing its Template would put its
@@ -242,7 +242,7 @@ public sealed partial class HubWindow : Window
         var count = HubTheme.Text(null, "meta");
         count[!TextBlock.TextProperty] = new Binding("Agents.Count")
         {
-            Converter = new FuncValueConverter<int, string>(n => n == 1 ? "1 connected" : $"{n} connected"),
+            Converter = new FuncValueConverter<int, string>(n => HubStrings.Format("{0} connected", n)),
         };
         count[!IsVisibleProperty] = new Binding("Agents.Count") { Converter = IsPositive };
         Grid.SetColumn(count, 1);
@@ -264,9 +264,9 @@ public sealed partial class HubWindow : Window
         var emptyHeadline = HubTheme.Text(null, "title");
         emptyHeadline.FontSize = HubTheme.Body;
         emptyHeadline[!TextBlock.TextProperty] = new Binding(nameof(HubViewModel.DrivingText));
-        var emptyBody = HubTheme.Text(
+        var emptyBody = HubTheme.Text(HubTheme.T(
             "Agents reach this hub through keincheck-connect. Use Set up AI assistant to add it "
-            + "to Claude Code, Claude Desktop or Kimi Code.", "meta");
+            + "to Claude Code, Claude Desktop or Kimi Code."), "meta");
         emptyBody.TextWrapping = TextWrapping.Wrap;
         var empty = new StackPanel
         {
@@ -398,9 +398,9 @@ public sealed partial class HubWindow : Window
         KeyboardNavigation.SetTabNavigation(list, KeyboardNavigationMode.Continue);
 
         var empty = EmptyState(
-            "No apps yet",
-            "An app shows up here when it starts with Keincheck enabled, and stays listed so it "
-            + "can be launched again later.");
+            HubTheme.T("No apps yet"),
+            HubTheme.T("An app shows up here when it starts with Keincheck enabled, and stays listed so it "
+            + "can be launched again later."));
         empty[!IsVisibleProperty] = new Binding("Clients.Count") { Converter = IsZero };
 
         var panel = new Border
@@ -425,9 +425,9 @@ public sealed partial class HubWindow : Window
             summary.Text = (connected, offline) switch
             {
                 (0, 0) => string.Empty,
-                (_, 0) => $"{connected} connected",
-                (0, _) => $"{offline} offline",
-                _ => $"{connected} connected, {offline} offline",
+                (_, 0) => HubStrings.Format("{0} connected", connected),
+                (0, _) => HubStrings.Format("{0} offline", offline),
+                _ => HubStrings.Format("{0} connected, {1} offline", connected, offline),
             };
         }
 
@@ -497,12 +497,15 @@ public sealed partial class HubWindow : Window
 
         var active = HubTheme.Chip("Active", "solid");
         active[!IsVisibleProperty] = new Binding(nameof(ClientRow.IsActive));
-        ToolTip.SetTip(active, "New agents start on this app. Make active points every connected agent here.");
+        ToolTip.SetTip(active, HubTheme.T("New agents start on this app. Make active points every connected agent here."));
         var remote = HubTheme.Chip("Remote", "remote");
         remote[!IsVisibleProperty] = new Binding(nameof(ClientRow.IsRemote));
-        ToolTip.SetTip(remote, "Runs on another machine. The hub cannot launch or restart it.");
+        ToolTip.SetTip(remote, HubTheme.T("Runs on another machine. The hub cannot launch or restart it."));
         var driven = HubTheme.Chip(string.Empty, "accent");
-        ((TextBlock)driven.Child!)[!TextBlock.TextProperty] = new Binding(nameof(ClientRow.ClaimedBy)) { StringFormat = "Driven by {0}" };
+        ((TextBlock)driven.Child!)[!TextBlock.TextProperty] = new Binding(nameof(ClientRow.ClaimedBy))
+        {
+            Converter = new FuncValueConverter<string?, string?>(who => who is null ? null : HubStrings.Format("Driven by {0}", who)),
+        };
         driven[!IsVisibleProperty] = new Binding(nameof(ClientRow.IsClaimed));
 
         var line1 = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
@@ -518,7 +521,7 @@ public sealed partial class HubWindow : Window
         // read-only toggle
         var readOnly = new CheckBox
         {
-            Content = "Read-only",
+            Content = HubTheme.T("Read-only"),
             Margin = new Thickness(HubTheme.S2, 0, 0, 0),
             VerticalAlignment = VerticalAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Right,
@@ -526,7 +529,7 @@ public sealed partial class HubWindow : Window
         };
         readOnly.Classes.Add("compact");
         readOnly.Classes.Add("warn");
-        ToolTip.SetTip(readOnly, "Agents can look but not change anything: every tool that would change this app is refused.");
+        ToolTip.SetTip(readOnly, HubTheme.T("Agents can look but not change anything: every tool that would change this app is refused."));
         readOnly.IsCheckedChanged += (_, _) =>
         {
             if (readOnly.DataContext is not ClientRow row)
@@ -564,8 +567,8 @@ public sealed partial class HubWindow : Window
 
         // actions
         // make-active
-        var activate = new Button { Content = "Make active" };
-        ToolTip.SetTip(activate, "Point every connected agent at this app.");
+        var activate = new Button { Content = HubTheme.T("Make active") };
+        ToolTip.SetTip(activate, HubTheme.T("Point every connected agent at this app."));
         activate.Click += (s, _) =>
         {
             if ((s as Control)?.DataContext is ClientRow row)
@@ -579,12 +582,12 @@ public sealed partial class HubWindow : Window
         // somebody actually holds it, so the button never invites a no-op.
         var release = new Button
         {
-            Content = "Release",
+            Content = HubTheme.T("Release"),
             [!Button.IsEnabledProperty] = new Binding(nameof(ClientRow.IsClaimed)) { Mode = BindingMode.OneWay },
         };
-        ToolTip.SetTip(release,
+        ToolTip.SetTip(release, HubTheme.T(
             "Free this app from the agent currently driving it, so another agent can take over. "
-            + "Use when an agent has gone away without releasing.");
+            + "Use when an agent has gone away without releasing."));
         release.Click += (s, _) =>
         {
             if ((s as Control)?.DataContext is ClientRow row)
@@ -596,13 +599,13 @@ public sealed partial class HubWindow : Window
         // never left wondering why a button did nothing.
         var launch = new Button
         {
-            Content = "Launch",
+            Content = HubTheme.T("Launch"),
             [!Button.IsEnabledProperty] = new Binding(nameof(ClientRow.CanLaunch)),
             [!ToolTip.TipProperty] = new Binding(nameof(ClientRow.CanLaunch))
             {
                 Converter = new FuncValueConverter<bool, string?>(can => can
                     ? null
-                    : "This client is on another machine; the hub cannot start processes there."),
+                    : HubTheme.T("This client is on another machine; the hub cannot start processes there.")),
             },
         };
         launch.Click += async (s, _) =>
@@ -613,13 +616,13 @@ public sealed partial class HubWindow : Window
 
         var restart = new Button
         {
-            Content = "Restart",
+            Content = HubTheme.T("Restart"),
             [!Button.IsEnabledProperty] = new Binding(nameof(ClientRow.CanLaunch)),
             [!ToolTip.TipProperty] = new Binding(nameof(ClientRow.CanLaunch))
             {
                 Converter = new FuncValueConverter<bool, string?>(can => can
                     ? null
-                    : "This client is on another machine; the hub cannot restart it."),
+                    : HubTheme.T("This client is on another machine; the hub cannot restart it.")),
             },
         };
         restart.Click += async (s, _) =>
@@ -664,10 +667,10 @@ public sealed partial class HubWindow : Window
     /// <summary>The row's second line: connected or not, its process, its tool count.</summary>
     private static string Vitals(ClientRow row)
     {
-        var parts = new List<string> { row.IsConnected ? "Connected" : "Offline" };
+        var parts = new List<string> { HubTheme.T(row.IsConnected ? "Connected" : "Offline") };
         if (row.Info.ProcessId > 0 && !row.IsRemote)
             parts.Add($"pid {row.Info.ProcessId}");
-        parts.Add(row.ToolCount == 1 ? "1 tool" : $"{row.ToolCount} tools");
+        parts.Add(HubStrings.Format(row.ToolCount == 1 ? "{0} tool" : "{0} tools", row.ToolCount));
         return string.Join(" · ", parts);
     }
 
@@ -708,8 +711,8 @@ public sealed partial class HubWindow : Window
         _audit = audit;
 
         var empty = EmptyState(
-            "No tool calls yet",
-            "Every call an agent makes, and every app that attaches or is released, is listed here as it happens.");
+            HubTheme.T("No tool calls yet"),
+            HubTheme.T("Every call an agent makes, and every app that attaches or is released, is listed here as it happens."));
         empty[!IsVisibleProperty] = new Binding("Audit.Count") { Converter = IsZero };
 
         var panel = new Border

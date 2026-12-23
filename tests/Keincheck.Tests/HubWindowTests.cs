@@ -22,6 +22,7 @@ public sealed class HubWindowTests
     [Fact]
     public void SetupMenu_OffersTheTrayChoices_AndRaisesTheirTargets() => _session.RunOnUiThread(() =>
     {
+        HubStrings.Apply("en");
         var window = new HubWindow(new HubViewModel(NewBroker()));
         var raised = new List<AgentTarget[]>();
         window.SetupAgentsRequested += raised.Add;
@@ -47,6 +48,7 @@ public sealed class HubWindowTests
     [Fact]
     public void ClientRow_ActsOnTheClientItCurrentlyShows() => _session.RunOnUiThread(() =>
     {
+        HubStrings.Apply("en");
         var broker = NewBroker("firstapp", "secondapp");
         var vm = new HubViewModel(broker);
         var window = new HubWindow(vm);
@@ -71,6 +73,7 @@ public sealed class HubWindowTests
     [Fact]
     public void ApplySessions_KeepsTheBannerText_AndListsEachAgent() => _session.RunOnUiThread(() =>
     {
+        HubStrings.Apply("en");
         var vm = new HubViewModel(NewBroker("myapp"));
         var t0 = DateTimeOffset.UtcNow;
 

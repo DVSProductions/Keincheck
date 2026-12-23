@@ -30,6 +30,33 @@ public sealed class HubSettingsTests : IDisposable
     }
 
     [Fact]
+    public void Language_Round_Trips_Through_Disk()
+    {
+        HubSettings.Open(Path_).SetLanguage("zh-CN");
+
+        Assert.Equal("zh-CN", HubSettings.Open(Path_).Language);
+    }
+
+    [Fact]
+    public void HubStrings_Translate_And_Fall_Back_To_English()
+    {
+        try
+        {
+            HubStrings.Apply("zh-CN");
+            Assert.Equal("打开 Hub 窗口", HubStrings.Get("Open hub window"));
+            Assert.Equal("设为当前", HubStrings.Get("Make active"));
+            Assert.Equal("正在 127.0.0.1:7423 上接受远程客户端连接。", HubStrings.Format("Accepting remote clients on {0}.", "127.0.0.1:7423"));
+
+            HubStrings.Apply("en");
+            Assert.Equal("Open hub window", HubStrings.Get("Open hub window"));
+        }
+        finally
+        {
+            HubStrings.Apply("en");
+        }
+    }
+
+    [Fact]
     public void Setting_Round_Trips_Through_Disk()
     {
         HubSettings.Open(Path_).SetStartAtLogin(false);
