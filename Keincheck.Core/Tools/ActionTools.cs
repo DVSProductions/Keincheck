@@ -195,7 +195,8 @@ public static class ActionTools
         [Description("Property name to compare; when set, waits until it equals 'expected'.")] string? propertyName = null,
         [Description("Expected JSON value for the property comparison.")] JsonElement? expected = null,
         [Description("Maximum time to wait, milliseconds. Default 5000.")] int timeoutMs = 5000,
-        [Description("Delay between polls, milliseconds. Default 100.")] int pollIntervalMs = 100)
+        [Description("Delay between polls, milliseconds. Default 100.")] int pollIntervalMs = 100,
+        [Description("Minimum time in milliseconds the condition must remain true. Default 300.")] int stableForMs = 300)
     {
         if (string.IsNullOrWhiteSpace(selector) && string.IsNullOrWhiteSpace(handle))
             return Error("Provide a selector (existence wait) and/or a handle/selector + property (equality wait).");
@@ -206,9 +207,11 @@ public static class ActionTools
 
         var effectiveTimeout = Math.Max(0, timeoutMs);
         var interval = Math.Max(1, pollIntervalMs);
+        var stableDuration = TimeSpan.FromMilliseconds(Math.Max(0, stableForMs));
         var sw = Stopwatch.StartNew();
         var attempts = 0;
         string? lastObserved = null;
+        Stopwatch? conditionStable = null;
 
         while (true)
         {
@@ -225,19 +228,27 @@ public static class ActionTools
                     ui.TryReadProperty(resolved.Control, propertyName!, out var actual);
                     if (JsonEquals(actual, expected!.Value))
                     {
-                        return new
+                        conditionStable ??= Stopwatch.StartNew();
+                        if (conditionStable.Elapsed >= stableDuration)
                         {
-                            ok = true,
-                            matched = "property",
-                            handle = registry.Assign(resolved.Control),
-                            property = propertyName,
-                            value = actual,
-                            attempts,
-                            elapsedMs = (long)sw.Elapsed.TotalMilliseconds,
-                        };
+                            return new
+                            {
+                                ok = true,
+                                matched = "property",
+                                handle = registry.Assign(resolved.Control),
+                                property = propertyName,
+                                value = actual,
+                                stableForMs = (long)conditionStable.Elapsed.TotalMilliseconds,
+                                attempts,
+                                elapsedMs = (long)sw.Elapsed.TotalMilliseconds,
+                            };
+                        }
                     }
-
-                    lastObserved = JsonSerializer.Serialize(actual);
+                    else
+                    {
+                        conditionStable = null;
+                        lastObserved = JsonSerializer.Serialize(actual);
+                    }
                     return null;
                 }
 
@@ -245,16 +256,25 @@ public static class ActionTools
                 var matches = registry.Query(selector!, ui);
                 if (matches.Count > 0)
                 {
-                    var handles = matches.Select(registry.Assign).ToArray();
-                    return new
+                    conditionStable ??= Stopwatch.StartNew();
+                    if (conditionStable.Elapsed >= stableDuration)
                     {
-                        ok = true,
-                        matched = "selector",
-                        count = handles.Length,
-                        handles,
-                        attempts,
-                        elapsedMs = (long)sw.Elapsed.TotalMilliseconds,
-                    };
+                        var handles = matches.Select(registry.Assign).ToArray();
+                        return new
+                        {
+                            ok = true,
+                            matched = "selector",
+                            count = handles.Length,
+                            handles,
+                            stableForMs = (long)conditionStable.Elapsed.TotalMilliseconds,
+                            attempts,
+                            elapsedMs = (long)sw.Elapsed.TotalMilliseconds,
+                        };
+                    }
+                }
+                else
+                {
+                    conditionStable = null;
                 }
 
                 return null;

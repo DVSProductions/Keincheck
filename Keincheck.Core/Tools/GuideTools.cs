@@ -60,7 +60,9 @@ handle stops resolving and tools report `{ ok: false, error: ... }` rather than 
      control's UI-Automation peer (the robust, accessibility-driven path).
    - `set_property` — set a property directly (with type coercion, e.g. `"10,5,10,5"`).
    - `set_focus`, `type_text`, `send_keys` — focus a control, type literal text, or send
-     key chords (`"Ctrl+S"`, `"Down Down Enter"`).
+     key chords (`"Ctrl+S"`, `"Down Down Enter"`). `type_text` refuses a focus target that
+     is not effectively visible/enabled (pass `allowHidden=true` to opt in) and returns the
+     focused control plus its text before/after.
    - `click_at` / `pointer` / `scroll_at` — synthetic pointer input at window coordinates,
      for **custom-drawn controls that expose no automation peer**. Coordinates are inside
      the target top-level (the same DIP space the `bounds`/legend report).
@@ -69,6 +71,8 @@ handle stops resolving and tools report `{ ok: false, error: ... }` rather than 
    - `wait_for_idle` — block until the UI thread drains pending layout/render, so your next
      inspection sees a *settled* tree. Call it after acting.
    - `wait_for` — poll until a selector matches OR a property equals a value OR timeout.
+     The condition must hold for `stableForMs` (default 300 ms) before it returns, so a
+     debounced search cannot hand you a match that is about to disappear.
 
 ## Selector grammar (CSS-ish)
 

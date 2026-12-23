@@ -1,5 +1,6 @@
 using System.Linq;
 using System.Text.Json;
+using Avalonia.Controls;
 using Keincheck.Avalonia;
 using Keincheck.Client;
 using Keincheck.Core;
@@ -188,6 +189,61 @@ public sealed class ActionToolsSchemaUiTests
         var root = doc.RootElement;
         Assert.True(root.GetProperty("ok").GetBoolean());
         Assert.True(root.TryGetProperty("focusRequested", out _));
+    }
+
+    [Fact]
+    public void TypeText_Rejects_Hidden_Control_By_Default()
+    {
+        var json = _session.RunOnUiThread(() =>
+        {
+            var registry = new ControlRegistry();
+            IUiAdapter ui = NewAdapter();
+            IUiDispatcher dispatcher = NewDispatcher();
+            var input = new TextBox { Name = "HiddenInput", Text = "before" };
+            var parent = new StackPanel { IsVisible = false };
+            parent.Children.Add(input);
+            var window = new Window { Content = parent };
+            window.Show();
+            var handle = registry.Assign(input);
+
+            var result = InputTools.TypeText(registry, ui, dispatcher, "after", handle: handle)
+                .GetAwaiter().GetResult();
+            return JsonSerializer.Serialize(result);
+        });
+
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        Assert.False(root.GetProperty("ok").GetBoolean());
+        Assert.Contains("not effectively visible", root.GetProperty("error").GetString());
+    }
+
+    [Fact]
+    public void WaitFor_Property_Requires_Condition_To_Remain_Stable()
+    {
+        // Awaited INSIDE the headless dispatcher frame rather than blocked on from a test
+        // thread: WaitFor yields between polls (Task.Delay off the UI thread), and the
+        // headless dispatcher only pumps its queue while a Dispatch frame is running, so a
+        // blocking wait here would deadlock the harness rather than the tool.
+        var json = _session.RunOnUiThread(async () =>
+        {
+            var registry = new ControlRegistry();
+            IUiAdapter ui = NewAdapter();
+            IUiDispatcher dispatcher = NewDispatcher();
+            var input = new TextBox { Name = "StableInput", Text = "ready" };
+            var handle = registry.Assign(input);
+            var expected = JsonDocument.Parse("\"ready\"").RootElement;
+
+            var result = await ActionTools.WaitFor(registry, ui, dispatcher, selector: null,
+                handle: handle, propertyName: "Text", expected: expected,
+                timeoutMs: 2000, pollIntervalMs: 20, stableForMs: 120);
+            return JsonSerializer.Serialize(result);
+        });
+
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        Assert.True(root.GetProperty("ok").GetBoolean());
+        Assert.True(root.GetProperty("stableForMs").GetInt64() >= 100);
+        Assert.Equal("ready", root.GetProperty("value").GetString());
     }
 
     // ---- regression: omitting BOTH still returns the structured Resolve error -
